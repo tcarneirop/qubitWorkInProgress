@@ -1,6 +1,6 @@
 # Qubit Mapper
 
-Qubit mapping and routing experiments for QASM circuits, with optimization of either the circuit's gate count or its depth.
+Qubit mapping and routing experiments for OpenQASM circuits, with optimization of either the circuit's gate count or its depth.
 
 ## Building
 
@@ -9,27 +9,25 @@ make clean
 make all
 ```
 
-`make all` builds both executables from the **same source code**. Compile-time `-D` definitions select the optimization objective:
+Both executables are built from the same source code. Compile-time definitions select the optimization objective:
 
-- **`qubit_gates.exe`** — optimize the number of gates.
-- **`qubits_depth.exe`** — optimize circuit depth.
+- `gates_qubit.exe` — gate count optimization.
+- `depth_qubit.exe` — circuit depth optimization.
 
-Both executables have **exactly the same CLI11 command-line interface**. The only distinction is the compile-time optimization objective.
+Both executables share the same CLI11 command-line interface.
 
 ## Running
 
-The required inputs are a hardware topology and a QASM file. For example:
+The required inputs are a hardware topology and a QASM circuit.
 
 ```bash
-./qubit_gates.exe --topology albatroz --qasmfile NEW_Bechmark/z4_268.qasm
+./depth_qubit.exe --topology albatroz --qasmfile NEW_Bechmark/sym9_193.qasm
 ```
 
-For depth optimization, use the same options with `./qubits_depth.exe`.
-
-To see the current options directly from the executable:
+To display the available command-line options:
 
 ```bash
-./qubit_gates.exe --help
+./depth_qubit.exe --help
 ```
 
 ### Command-line options
@@ -38,39 +36,107 @@ To see the current options directly from the executable:
 | --- | --- |
 | `--topology <name>` | **Required.** Hardware topology: `albatroz` (16 qubits), `boeblingen` (20), `cairo` (27), or `melbourne` (15). |
 | `--qasmfile <path>` | **Required.** Input QASM circuit. |
-| `--depth-percent <float>` | Fraction of the permutation to generate a pool or fix the Jurema search. |
-| `--pool-percent <float>` | Fraction of the pool used by DFS or of the solutions pool to explore. |
+| `--depth-percent <float>` | Fraction of the permutation used to generate a pool or fix the Jurema search. |
+| `--pool-percent <float>` | Fraction of the pool used by DFS or of the solution pool to explore. |
 | `--sabre-runs <int>` | Number of SABRE runs (default: 20). |
 | `--num-rand-sols <int>` | Number of random solutions evaluated to obtain an initial upper bound (default: 100). |
-| `--num-rand-sols-chosen <int>` | Number of random solutions selected for further work (default: 100). |
-| `--sols-skip <uint>` | Number of complete non-improving solutions before stopping; `0` disables this condition (default: 0). |
-| `--search <code>` | Search algorithm: `d` (DFS), `j` (Jurema), `k` (K-changes), `t` (tests), `r` (recursive 2-change search), `a` (random/aleatoire search). |
-| `--pruning` | Enable cost-bounded routing. |
+| `--num-rand-sols-chosen <int>` | Number of random solutions selected for further exploration (default: 100). |
+| `--sols-skip <uint>` | Number of complete non-improving solutions before stopping. A value of `0` disables this condition (default: 0). |
+| `--search <code>` | Search algorithm (see below). |
+| `--pruning` | Enable SABRE routing with cost-bounded early termination. |
+| `--recursive` | Enable recursive k-change search. |
 | `--plot` | Enable plotting of random solutions. |
-| `--permutation <ints...>` | Evaluate the routing value of a given permutation on the selected topology. |
+| `--permutation <ints...>` | Evaluate a given initial mapping. |
 | `-h`, `--help` | Display command-line help. |
 
-The `p` search code has been removed from this documentation; plotting is controlled independently by `--plot`.
+### Search algorithms
 
-### Example with search parameters
+| Code | Algorithm |
+| --- | --- |
+| `d` | Depth-first search (DFS) |
+| `j` | Jurema search |
+| `2` | 2-change neighborhood search |
+| `3` | 3-change neighborhood search |
+| `t` | Tests |
+| `a` | Random (aleatoire) search |
 
-```bash
-./qubit_gates.exe \
-  --topology albatroz \
-  --qasmfile NEW_Bechmark/z4_268.qasm \
-  --search j \
-  --depth-percent 0.7 \
-  --sabre-runs 20
-```
+### 2-change and 3-change searches
 
-Use the same CLI parameters with `qubits_depth.exe` to optimize circuit depth instead of the gate count.
+The k-change heuristics explore alternative initial mappings by exchanging the physical qubit assignments of selected logical qubits.
 
-### Checking a given permutation
-
-Supply the permutation elements after `--permutation` using the auxiliary script:
+#### 2-change search
 
 ```bash
-./gates_qubit.exe --topology "albatroz" --qasmfile NEW_Bechmark/z4_268.qasm  --permutation $(./scripts/cleanPermutation.sh "[11, 3, 0, 1, 12, 4, 15, 13, 6, 5, 8]")
+./depth_qubit.exe \
+    --qasmfile NEW_Bechmark/sym9_193.qasm \
+    --topology albatroz \
+    --search 2 \
+    --num-rand-sols 1 \
+    --num-rand-sols-chosen 1 \
+    --sabre-runs 1
 ```
 
-The application evaluates its routing value using the topology specified with `--topology`. The number of elements must match the problem being evaluated.
+#### 3-change search with pruning
+
+```bash
+./depth_qubit.exe \
+    --qasmfile NEW_Bechmark/sym9_193.qasm \
+    --topology albatroz \
+    --search 3 \
+    --num-rand-sols 1 \
+    --num-rand-sols-chosen 1 \
+    --sabre-runs 1 \
+    --pruning
+```
+
+### Recursive neighborhood search
+
+The `--recursive` flag enables recursive k-change exploration. Whenever a candidate improves the incumbent solution, its neighborhood is explored recursively.
+
+```bash
+./depth_qubit.exe \
+    --qasmfile NEW_Bechmark/sym9_193.qasm \
+    --topology albatroz \
+    --search 2 \
+    --num-rand-sols 1 \
+    --num-rand-sols-chosen 1 \
+    --sabre-runs 1 \
+    --recursive \
+    --pruning
+```
+
+Recursive exploration and cost-bounded routing are controlled independently through `--recursive` and `--pruning`.
+
+### Jurema search
+
+```bash
+./depth_qubit.exe \
+    --topology albatroz \
+    --qasmfile NEW_Bechmark/z4_268.qasm \
+    --search j \
+    --depth-percent 0.7 \
+    --sabre-runs 20
+```
+
+Use the same CLI parameters with `gates_qubit.exe` to optimize gate count instead of circuit depth.
+
+### Evaluating a given mapping
+
+Supply the mapping elements directly through `--permutation` or use the auxiliary script:
+
+```bash
+./depth_qubit.exe \
+    --topology albatroz \
+    --qasmfile NEW_Bechmark/z4_268.qasm \
+    --permutation $(./scripts/cleanPermutation.sh "[11, 3, 0, 1, 12, 4, 15, 13, 6, 5, 8]")
+```
+
+The application evaluates the routing cost of the given mapping on the selected hardware topology. The number of mapping elements must match the number of logical qubits in the input circuit.
+
+## Qiskit C API implementation
+
+A separate implementation based on the Qiskit 2.6.2 C API is available in the [`qiskit_c`](./qiskit_c) directory.
+
+It includes SABRE benchmarks, configurable routing trials, non-recursive 2-change and 3-change heuristics, dynamic hardware topology loading, circuit translation, optimization, and scheduling.
+
+Installation, validation, and usage are documented in [`qiskit_c/README.md`](./qiskit_c/README.md).
