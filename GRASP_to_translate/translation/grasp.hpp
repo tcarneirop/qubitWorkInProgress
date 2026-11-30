@@ -271,6 +271,9 @@ std::vector<int> GRASPbuild(
 }
 
 
+/*
+/ greedy-smart-k-changes 
+*/
 std::tuple<std::vector<int>, int, int, bool>
 GRASPlocal_search(
     const ParsedCircuit& circuit,
@@ -415,6 +418,9 @@ GRASPiteration(
 
     auto start = Clock::now();
 
+
+    //@LOCAL SEARCH IS HERE
+    //@Matrix
     while (change && k < 100) {
         ++k;
 

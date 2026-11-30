@@ -45,11 +45,13 @@ inline bool three_opt(
     #else
     void* py_target = nullptr,
     #endif
-    const char* scheduling = "asap"
-
+    const char* scheduling = "asap",
+    bool recursive = false,
+    std::mt19937_64* shared_rng = nullptr
 ) {
 
-    std::mt19937_64 rng(sabre_seed);
+    std::mt19937_64 local_rng(sabre_seed);
+    std::mt19937_64& rng = shared_rng ? *shared_rng : local_rng;
     /* Generate all triples of physical-qubit positions. */
     for (uint32_t i = 0; i < num_logical; ++i) {
         for (uint32_t j = i + 1; j < num_logical; ++j) {
@@ -72,10 +74,11 @@ inline bool three_opt(
 
                     /* Evaluate the candidate with fixed-layout SABRE Routing. */
                     MappingResult result;
+                    const int64_t candidate_seed = static_cast<int64_t>(rng() >> 1);
 
                     if (!evaluate_mapping(
                         logical_dag, target, candidate,
-                        num_logical, result, static_cast<int64_t>(rng()),
+                        num_logical, result, candidate_seed,
                         num_trials, optimization_level, translate, optimize,
                         schedule, py_target, scheduling
                     )) {
@@ -83,21 +86,31 @@ inline bool three_opt(
                         return false;
                     }
 
+
                     ++evaluations;
                     total_routing_time += result.time;
-                    #ifdef VERBOSE
-                    std::cout << "Candidate " << evaluations
-                              << " (" << i << "," << j << "," << k << ")"
-                              << " swaps=" << result.swaps
-                              << " depth=" << result.depth
-                              << " time=" << result.time << "\n";
-                    #endif
+
+               
                     /* Keep the best solution found so far. */
-                    if (is_better(result, best_result,schedule)) {
+                   if (is_better(result, best_result, schedule)) {
                         best_mapping = candidate;
                         best_result = result;
-                    }
 
+                        if (recursive) {
+
+
+                            if (!three_opt(
+                                logical_dag, target, candidate,
+                                num_logical, best_mapping, best_result,
+                                evaluations, total_routing_time,
+                                sabre_seed, num_trials, optimization_level,
+                                translate, optimize, schedule,
+                                py_target, scheduling, recursive, &rng))
+                            {
+                                return false;
+                            }
+                        }
+                    }//is better
                 } while (std::next_permutation(
                     order.begin(), order.end()
                 ));

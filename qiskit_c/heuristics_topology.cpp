@@ -29,6 +29,9 @@
 #include "scheduling_utils.hpp"
 #include "heuristic_parameters.hpp"
 
+
+//@todo: print only the useful information
+
 struct PythonGuard {
     ~PythonGuard() { Py_Finalize(); }
 };
@@ -174,7 +177,7 @@ int main(int argc, char* argv[]) {
                 best_mapping, best_result, evaluations,
                 total_routing_time, params.sabre_seed, params.num_trials,
                 params.optimization_level, params.translate, params.optimize,
-                params.schedule, py_target, params.scheduling.c_str()
+                params.schedule, py_target, params.scheduling.c_str(), params.recursive
             );
         }
         else if (params.heuristic == 3) {
@@ -183,7 +186,7 @@ int main(int argc, char* argv[]) {
                 best_mapping, best_result, evaluations,
                 total_routing_time, params.sabre_seed, params.num_trials,
                 params.optimization_level, params.translate, params.optimize,
-                params.schedule, py_target, params.scheduling.c_str()
+                params.schedule, py_target, params.scheduling.c_str(), params.recursive
             );
         }
         if (!success) {
@@ -199,8 +202,9 @@ int main(int argc, char* argv[]) {
         double total_time =
         std::chrono::duration<double>(total_end - total_start).count();
 
+        //@TODO: correct qubits for printing the results
         print_heuristic_results(initial_mapping, initial_result, best_mapping, best_result, params,
-             evaluations,total_routing_time,total_time );
+             evaluations,total_routing_time,total_time, num_logical);
 
         /*
          * Step 7: Release shared Qiskit objects.

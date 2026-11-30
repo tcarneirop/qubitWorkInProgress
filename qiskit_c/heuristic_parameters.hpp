@@ -19,6 +19,7 @@ struct HeuristicParameters {
     bool schedule = false;
     std::string scheduling = "asap";
     std::string topology = "montreal";
+    bool recursive = false;
 };
 
 inline void print_heuristic_results(std::vector<uint32_t> initial_mapping,  
@@ -27,9 +28,10 @@ inline void print_heuristic_results(std::vector<uint32_t> initial_mapping,
     const HeuristicParameters &params, 
     size_t evaluations,
     double total_routing_time,
-    double total_time
+    double total_time,
+    uint32_t num_logical
     ){
-
+    
         /*
          * Step 6: Report the best result.
          */
@@ -37,7 +39,7 @@ inline void print_heuristic_results(std::vector<uint32_t> initial_mapping,
 
 
         std::cout << "Initial mapping: ";
-        print_mapping(initial_mapping);
+        print_mapping(initial_mapping,num_logical);
         std::cout << "Initial depth: "
                   << initial_result.depth << "\n";
         std::cout << "Initial gates: "
@@ -52,7 +54,7 @@ inline void print_heuristic_results(std::vector<uint32_t> initial_mapping,
         std::cout << "\n====================\n";
         
         std::cout << "Best mapping: ";
-        print_mapping(best_mapping);
+        print_mapping(best_mapping,num_logical);
         std::cout << "Best depth: "
                   << best_result.depth << "\n";
         std::cout << "Best gates: "
@@ -97,6 +99,8 @@ inline void print_parmeters(const HeuristicParameters &params){
             << ( params.schedule ? "Yes" : "No") << "\n";
     std::cout << "Scheduler: "
             << ( params.schedule ? params.scheduling : "No") << "\n";
+    std::cout << "Recursive search: "
+          << (params.recursive ? "Yes" : "No") << "\n";
 
     std::cout<<"############################################\n\n";
 
@@ -106,13 +110,13 @@ inline HeuristicParameters parameters_reading(int argc, char* argv[]) {
 
     HeuristicParameters params;
 
-    if (argc < 4 || argc > 12) {
+    if (argc < 4 || argc > 13) {
         std::cerr << "Usage: " << argv[0]
                   << " <file.qasm> <heuristic> <num_trials>"
                   << " [optimization_level] [translate: 0|1]"
                   << " [optimize: 0|1] [schedule: 0|1]"
                   << " [topology] [asap|alap]"
-                  << " [mapping_seed] [sabre_seed]\n";
+                  << " [sabre_seed] [mapping_seed] [recursive: 0|1]\n";
 
         throw std::invalid_argument("Invalid number of arguments");
     }
@@ -165,11 +169,21 @@ inline HeuristicParameters parameters_reading(int argc, char* argv[]) {
     if (argc >= 10)
         params.scheduling = argv[9];
 
-    if (argc >= 11)
-        params.seed = std::stoul(argv[10]);
+    if (argc >= 11) {
+        const unsigned long value = std::stoul(argv[10]);
+
+        if (value > 1)
+            throw std::invalid_argument("recursive must be 0 or 1");
+
+        params.recursive = (value == 1);
+    }
 
     if (argc >= 12)
-        params.sabre_seed = std::stoll(argv[11]);
+        params.seed = std::stoul(argv[11]);
+
+    if (argc >= 13)
+        params.sabre_seed = std::stoll(argv[12]);
+
 
     if (params.scheduling != "asap" && params.scheduling != "alap")
         throw std::invalid_argument("scheduling must be asap or alap");
