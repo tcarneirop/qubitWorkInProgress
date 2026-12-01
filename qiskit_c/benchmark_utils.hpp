@@ -12,6 +12,11 @@
 #include <vector>
 #include <algorithm>
 
+//./sabre_bench_topology.exe ../NEW_Bechmark/sym9_146.qasm --runs 10 --iterations 10 --topology melbourne --optimization-level 3 --pipeline 
+//Best (min depth, then swaps, then time): run=90 seed=8329557078381862355 swaps=67 depth=281 seconds=0.00245751 makespan_seconds=0.00018501
+//Best (min makespan): run=24 seed=8329557078381862289 swaps=64 depth=286 seconds=0.00238902 makespan_seconds=0.000176238
+
+
 /* Common benchmark configuration. Other algorithms can reuse this structure
  * and ignore the SABRE-specific fields. */
 struct BenchmarkOptions {

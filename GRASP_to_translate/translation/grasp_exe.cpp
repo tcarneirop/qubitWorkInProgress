@@ -8,69 +8,107 @@
 #include <numeric>
 #include <chrono>
 #include <random>
+#include <Python.h>
+#include <qiskit.h>
+#include <cstring>
+#include <iomanip>
 
 #include "grasp.hpp"
 #include "../../qiskit_c/qasm_parser.hpp"
+#include "../../qiskit_c/topology_utils.hpp"
+#include "../../qiskit_c/qiskit_circuit.hpp"
+#include "../../qiskit_c/scheduling_utils.hpp"
+#include "../../qiskit_c/circuit_metrics.hpp"
+#include "../../qiskit_c/mapping_utils.hpp"
+#include "../../qiskit_c/heuristic_parameters.hpp"
 
-DistanceMatrix create_jp_distance_matrix()
-{
-    constexpr int N = 16;
+//./grasp_exe -c ../../NEW_Bechmark/sym9_146.qasm  -i 500 -t melbourne -a 0.6 -w 12 --optimization-level 3 --schedule --scheduling asap
 
-    const std::vector<std::pair<int, int>> edges = {
-        {0,1}, {1,2}, {2,3}, {3,4},
-        {4,5}, {5,6}, {6,7}, {7,8},
-        {8,9}, {9,10}, {10,11}, {11,12},
-        {12,13}, {13,14}, {14,15},
-        {0,15}, {1,14}, {2,13}, {3,12},
-        {4,11}, {5,10}, {6,9}
-    };
 
-    std::vector<std::vector<int>> adjacency(N);
 
-    for (const auto& [a, b] : edges) {
-        adjacency[a].push_back(b);
-        adjacency[b].push_back(a);
-    }
+MappingResult evaluate_grasp_iteration(
+    int iteration,
+    const std::vector<int>& mapping,
+    const QkDag* logical_dag,
+    const QkTarget* target,
+    PyObject* py_target,
+    uint32_t num_logical,
+    const HeuristicParameters& params
+) {
+    const uint32_t num_physical = qk_target_num_qubits(target);
 
-    DistanceMatrix Dist(
-        N, std::vector<double>(
-            N, std::numeric_limits<double>::infinity()
-        )
+    // Complete the physical mapping
+    std::vector<uint32_t> qiskit_mapping(
+        mapping.begin(), mapping.end()
     );
 
-    // Shortest-path distances using BFS
-    for (int source = 0; source < N; ++source) {
-        std::queue<int> q;
+    std::vector<bool> used(num_physical, false);
 
-        Dist[source][source] = 0;
-        q.push(source);
+    for (uint32_t q : qiskit_mapping)
+        used[q] = true;
 
-        while (!q.empty()) {
-            int u = q.front();
-            q.pop();
-
-            for (int v : adjacency[u]) {
-                if (Dist[source][v] ==
-                    std::numeric_limits<double>::infinity()) {
-
-                    Dist[source][v] = Dist[source][u] + 1;
-                    q.push(v);
-                }
-            }
-        }
+    for (uint32_t q = 0; q < num_physical; ++q) {
+        if (!used[q])
+            qiskit_mapping.push_back(q);
     }
 
-    return Dist;
+    // Evaluate the mapping using Qiskit
+    MappingResult result;
+
+    if (!evaluate_mapping(
+            logical_dag, target, qiskit_mapping,
+            num_logical, result,
+            params.sabre_seed, params.num_trials,
+            params.optimization_level,
+            params.translate, params.optimize,
+            params.schedule, py_target,
+            params.scheduling.c_str()
+        )) {
+        throw std::runtime_error("Mapping evaluation failed");
+    }
+
+    #ifdef VERBOSE
+    // Report iteration results
+    std::cout << "\n=== GRASP Iteration " << iteration + 1
+              << " - Qiskit Results ===\n";
+
+    std::cout << "Mapping: ";
+
+    for (int q : mapping)
+        std::cout << q << ' ';
+
+    std::cout << "\nDepth: " << result.depth
+              << "\nGates: " << result.gates
+              << "\nSWAPs: " << result.swaps
+              << "\nRouting time: " << result.time << " s\n";
+
+    if (params.schedule)
+        std::cout << "Makespan: "
+                  << result.makespan_seconds << " s\n";
+    #endif
+    return result;
 }
 
 int main(int argc, char* argv[])
 {
-    std::string circuit_name;
-    std::string backend = "JP";
 
+
+    Py_Initialize();
+
+    if (qk_import() != 0) {
+        PyErr_Print();
+        Py_Finalize();
+        return 1;
+    }
+
+    std::string circuit_name;
+    std::string topology = "melbourne";
+    uint32_t grasp_seed = std::random_device{}();
     int iterations = 1;
     double alpha = 0.0;
     int workers = 1;
+    HeuristicParameters params;
+    bool minimize_swaps = false;
 
     // Help and usage
     if (argc < 2 ||
@@ -81,7 +119,7 @@ int main(int argc, char* argv[])
             << "Usage: " << argv[0] << " [options]\n\n"
             << "Options:\n"
             << "  -c, --circuit <file.qasm>  Full path to QASM file\n"
-            << "  -b, --backend <JP|OG>     Backend (default: JP)\n"
+            << "  -t, --topology           Topology (default: melbourne)\n"
             << "  -i, --iteration <n>      GRASP iterations (default: 1)\n"
             << "  -a, --alpha <value>      GRASP alpha [0,1] (default: 0)\n"
             << "  -w, --workers <n>        OpenMP workers (default: 1)\n"
@@ -100,11 +138,11 @@ int main(int argc, char* argv[])
 
             circuit_name = argv[++i];
         }
-        else if (arg == "-b" || arg == "--backend") {
+        else if (arg == "-t" || arg == "--topology") {
             if (i + 1 >= argc)
                 throw std::runtime_error("Missing backend");
 
-            backend = argv[++i];
+            topology = argv[++i];
         }
         else if (arg == "-i" || arg == "--iteration") {
             if (i + 1 >= argc)
@@ -124,6 +162,57 @@ int main(int argc, char* argv[])
 
             workers = std::stoi(argv[++i]);
         }
+        else if (arg == "--num-trials") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing num-trials");
+                params.num_trials = std::stoul(argv[++i]);
+        }
+        else if (arg == "--sabre-seed") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing sabre-seed");
+
+            params.sabre_seed = std::stoll(argv[++i]);
+        }
+        else if (arg == "--optimization-level") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing optimization-level");
+
+            int level = std::stoi(argv[++i]);
+
+            if (level < 0 || level > 3)
+                throw std::runtime_error("Invalid optimization-level");
+
+            params.optimization_level = static_cast<uint8_t>(level);
+        }
+        else if (arg == "--translate") {
+            params.translate = true;
+        }
+        else if (arg == "--optimize") {
+            params.optimize = true;
+        }
+        else if (arg == "--schedule") {
+            params.translate = true;
+            params.optimize = true;
+            params.schedule = true;
+        }
+        else if (arg == "--scheduling") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing scheduling method");
+
+            params.scheduling = argv[++i];
+        }
+        else if (arg == "--grasp-seed") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing grasp-seed");
+
+            grasp_seed = std::stoul(argv[++i]);
+        }
+        else if (arg == "--depth") {
+            minimize_swaps = false;
+        }
+        else if (arg == "--swaps") {
+            minimize_swaps = true;
+        }
         else {
             throw std::runtime_error("Unknown argument: " + arg);
         }
@@ -133,9 +222,6 @@ int main(int argc, char* argv[])
     if (circuit_name.empty())
         throw std::runtime_error("Missing QASM file (-c)");
 
-    if (backend != "JP" && backend != "OG")
-        throw std::runtime_error("Backend must be JP or OG");
-
     if (iterations <= 0)
         throw std::runtime_error("Iterations must be greater than zero");
 
@@ -144,26 +230,32 @@ int main(int argc, char* argv[])
 
     if (alpha < 0.0 || alpha > 1.0)
         std::cerr << "Warning: alpha outside [0,1]\n";
+    if (params.num_trials == 0)
+    throw std::runtime_error("num-trials must be greater than zero");
 
-    ParsedCircuit circuit;
-    DistanceMatrix Dist;
+    if (params.scheduling != "asap" && params.scheduling != "alap")
+        throw std::runtime_error("Scheduling must be asap or alap");
 
-    // Circuit and backend configuration
-    if (backend == "JP") {
-        circuit = parse_qasm(circuit_name);
-        Dist = create_jp_distance_matrix();
 
-        if (circuit.n > static_cast<int>(Dist.size())) {
-            throw std::runtime_error(
-                "Circuit has more logical qubits than physical qubits"
-            );
-        }
-    }
-    else {
+    PythonTarget loaded = load_python_target(topology);
+
+    
+    if (!loaded.target)
+    throw std::runtime_error("Could not load target");
+
+    std::cout << "Physical qubits: "
+          << qk_target_num_qubits(loaded.target)
+          << "\n";
+
+    ParsedCircuit circuit = parse_qasm(circuit_name);
+    DistanceMatrix Dist = create_distance_matrix(loaded.target);
+
+    if (circuit.n > static_cast<int>(Dist.size())) {
         throw std::runtime_error(
-            "OG backend is not implemented yet in C++"
+            "Circuit has more logical qubits than physical qubits"
         );
     }
+
 
     std::cout << "Circuit: " << circuit_name << '\n';
     std::cout << "Logical qubits: " << circuit.n << '\n';
@@ -172,6 +264,12 @@ int main(int argc, char* argv[])
     std::cout << "GRASP iterations: " << iterations << '\n';
     std::cout << "Alpha: " << alpha << '\n';
     std::cout << "Workers: " << workers << '\n';
+    std::cout << "GRASP seed: " << grasp_seed << '\n';
+    std::cout << "Full pipeline? "  << params.schedule << '\n';
+    std::cout << "Scheduler: "  << params.scheduling<< '\n';
+    std::cout << "Minimize swaps: "  << minimize_swaps<< '\n';
+    
+    
 
     // Temporary final evaluation using C++ routing
     FinalCostFunction final_fitness =
@@ -181,6 +279,51 @@ int main(int argc, char* argv[])
                 fitness_cpp(qc, mapping, Dist)
             );
         };
+
+
+    const uint32_t num_logical = static_cast<uint32_t>(circuit.n);
+
+    QkCircuit* qiskit_circuit = create_qiskit_circuit(circuit);
+
+    if (!qiskit_circuit)
+        throw std::runtime_error("Could not create Qiskit circuit");
+
+    QkDag* logical_dag = qk_circuit_to_dag(qiskit_circuit);
+
+    if (!logical_dag) {
+        qk_circuit_free(qiskit_circuit);
+        throw std::runtime_error("Could not create logical DAG");
+    }
+
+    if (params.schedule)
+        init_scheduling();
+
+    MappingResult best_qiskit_result;
+    std::vector<int> best_qiskit_mapping;
+    bool has_qiskit_result = false;
+
+    
+    IterationCallback callback;
+
+    if (params.schedule) {
+        callback = [&](int iteration, const std::vector<int>& mapping) {
+
+            MappingResult result = evaluate_grasp_iteration(
+                iteration, mapping,
+                logical_dag, loaded.target, loaded.owner,
+                num_logical, params
+            );
+
+            if (!has_qiskit_result ||
+                result.makespan_seconds < best_qiskit_result.makespan_seconds) {
+
+                best_qiskit_result = result;
+                best_qiskit_mapping = mapping;
+                has_qiskit_result = true;
+            }
+        };
+    }
+
 
     // Execute GRASP
     auto start = std::chrono::steady_clock::now();
@@ -193,23 +336,47 @@ int main(int argc, char* argv[])
         final_fitness,
         iterations,
         alpha,
-        workers
+        workers,
+        callback,
+        grasp_seed,
+        minimize_swaps
     );
+
+    
 
     auto end = std::chrono::steady_clock::now();
 
     const double elapsed =
         std::chrono::duration<double>(end - start).count();
 
-    std::cout << "\n=== GRASP RESULTS ===\n";
+
+    if (params.schedule && has_qiskit_result) {
+
+    std::cout << "\n=== BEST MAKESPAN RESULTS ===\n";
 
     std::cout << "Best mapping: ";
-    for (int q : best_mapping)
+
+    for (int q : best_qiskit_mapping)
         std::cout << q << ' ';
 
-    std::cout << "\nBest depth: " << best_depth
-              << "\nTotal time: " << elapsed
-              << " seconds\n";
+    std::cout << "\nBest makespan: "
+              << best_qiskit_result.makespan_seconds << " s"
+              << "\nDepth: " << best_qiskit_result.depth
+              << "\nGates: " << best_qiskit_result.gates
+              << "\nSWAPs: " << best_qiskit_result.swaps
+              << '\n';
+    }else{
+        std::cout << "\n=== GRASP RESULTS ===\n";
+
+        std::cout << "Best mapping: ";
+        for (int q : best_mapping)
+            std::cout << q << ' ';
+        std::cout << "\nBest depth: " << best_depth;
+    }
+    std::cout<< "\nTotal time: " << elapsed << " seconds\n";
+
+    qk_dag_free(logical_dag);
+    qk_circuit_free(qiskit_circuit);
 
     return 0;
 }

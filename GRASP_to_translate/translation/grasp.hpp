@@ -5,7 +5,6 @@
 #include <functional>
 #include <iterator>
 #include <map>
-#include <random>
 #include <set>
 #include <utility>
 #include <vector>
@@ -39,11 +38,28 @@ using LocalCostFunction = std::function<std::pair<int, int>(
     const DistanceMatrix&
 )>;
 
+inline bool is_grasp_better(
+    int depth_a, int gates_a,
+    int depth_b, int gates_b,
+    bool minimize_swaps
+) {
+    if (minimize_swaps)
+        return (gates_a < gates_b) | 
+            ((gates_a == gates_b) & (depth_a < depth_b));
+
+    return (depth_a < depth_b) |
+           ((depth_a == depth_b) & (gates_a < gates_b));
+}
+
 using FinalCostFunction = std::function<int(
     const ParsedCircuit&,
     const std::vector<int>&
 )>;
 
+using IterationCallback = std::function<void(
+    int,
+    const std::vector<int>&
+)>;
 
 
 inline std::pair<int, int> fitness_cpp_swap(
@@ -76,6 +92,16 @@ inline std::pair<int, int> fitness_cpp_swap(
     );
 
     return {results[0].depth, results[0].num_gates};
+}
+
+inline double fitness_cpp_gates(
+    const ParsedCircuit& circuit,
+    const std::vector<int>& mapping,
+    const DistanceMatrix& Dist)
+{
+    return static_cast<double>(
+        fitness_cpp_swap(circuit, mapping, Dist).second
+    );
 }
 
 inline double fitness_cpp(
@@ -272,7 +298,8 @@ std::vector<int> GRASPbuild(
 
 
 /*
-/ greedy-smart-k-changes 
+/ greedy-smart-k-changes
+/ adapted to the problem 
 */
 std::tuple<std::vector<int>, int, int, bool>
 GRASPlocal_search(
@@ -281,8 +308,11 @@ GRASPlocal_search(
     int cost,
     int nbgate,
     const DistanceMatrix& Dist,
-    const LocalCostFunction& cost_func)
+    const LocalCostFunction& cost_func,
+    bool minimize_swaps = false
+)
 {
+
     std::vector<int> best_neighbor = mapping;
     int best_cost = cost;
     int best_nbgate = nbgate;
@@ -357,14 +387,7 @@ GRASPlocal_search(
             auto [candidate_cost, candidate_nbgate] =
                 cost_func(circuit, neighbor, Dist);
 
-            if (candidate_cost < best_cost) {
-                best_cost = candidate_cost;
-                best_nbgate = candidate_nbgate;
-                best_neighbor = neighbor;
-                change = true;
-            }
-            else if (candidate_cost == best_cost &&
-                     candidate_nbgate < best_nbgate) {
+         if (is_grasp_better( candidate_cost, candidate_nbgate, best_cost, best_nbgate,minimize_swaps)) {
                 best_cost = candidate_cost;
                 best_nbgate = candidate_nbgate;
                 best_neighbor = neighbor;
@@ -386,7 +409,7 @@ GRASPlocal_search(
 }
 
 
-std::pair<std::vector<int>, int>
+std::tuple<std::vector<int>, int, int>
 GRASPiteration(
     const ParsedCircuit& circuit,
     const DistanceMatrix& Dist,
@@ -395,15 +418,18 @@ GRASPiteration(
     const FinalCostFunction& fitnessOG,
     double alpha,
     int task_id,
-    std::mt19937& rng)
+    std::mt19937& rng,
+    bool minimize_swaps = false)
 {
     using Clock = std::chrono::steady_clock;
 
     // Construction phase
     auto start1 = Clock::now();
 
-    std::vector<int> mapping =
-        GRASPbuild(circuit, Dist, cost_func, alpha, task_id, rng);
+    //if minimize_swaps == false, original (depth).
+    // else minimize_swaps == true, fitness_cpp_gates (gate count)
+    //
+    std::vector<int> mapping = GRASPbuild(circuit, Dist,minimize_swaps ? CostFunction(fitness_cpp_gates) : cost_func, alpha,task_id, rng);
 
     auto end1 = Clock::now();
 
@@ -412,9 +438,10 @@ GRASPiteration(
         local_cost_func(circuit, mapping, Dist);
 
     int depth1 = fitnessOG(circuit, mapping);
-
+    const int nbgate1 = nbgate;
     bool change = true;
     int k = 0;
+
 
     auto start = Clock::now();
 
@@ -431,7 +458,8 @@ GRASPiteration(
                 depth,
                 nbgate,
                 Dist,
-                local_cost_func
+                local_cost_func,
+                minimize_swaps
             );
     }
 
@@ -445,16 +473,26 @@ GRASPiteration(
     const double local_time =
         std::chrono::duration<double>(end - start).count();
 
-    std::cout << "Depth of build " << depth1
-              << " " << build_time
-              << " Depth of ls " << depth2
-              << " " << local_time
-              << " after " << k << " improvements\n";
+   std::cout << "Build: depth=" << depth1
+          << " gates=" << nbgate1
+          << " time=" << build_time << " s\n"
+          << "Local search: depth=" << depth2
+          << " gates=" << nbgate
+          << " time=" << local_time << " s"
+          << " after " << k << " improvements\n";
 
-    return {mapping, depth2};
+    return {mapping, depth2, nbgate};
 }
 
 
+/*
+What do I want here:
+
+- Keep the parallelism
+- Evaluate a solution per iteration, taking into account makespan - if required
+- 
+Executamos as avaliações Qiskit na thread principal, após todas as iterações do GRASP.
+*/
 std::pair<std::vector<int>, int>
 GRASP(
     const ParsedCircuit& circuit,
@@ -464,8 +502,14 @@ GRASP(
     const FinalCostFunction& fitnessOG,
     int num_iteration = 1,
     double alpha = 0.0,
-    int workers = 1)
+    int workers = 1,
+    const IterationCallback& callback = {},
+    uint32_t grasp_seed = std::random_device{}(),
+    bool minimize_swaps = false
+)
 {
+   
+
     if (num_iteration <= 0)
         throw std::invalid_argument(
             "num_iteration must be greater than zero"
@@ -487,15 +531,21 @@ GRASP(
 
     std::vector<int> best_mapping;
     int best_depth = std::numeric_limits<int>::max();
+    int best_nbgate = std::numeric_limits<int>::max();
+
+    //saving the mappings
+    std::vector<std::vector<int>> iteration_mappings(num_iteration);
 
     #pragma omp parallel num_threads(workers)
     {
-        std::mt19937 rng(std::random_device{}());
+       
 
         #pragma omp for schedule(dynamic)
         for (int task_id = 0; task_id < num_iteration; ++task_id) {
+            
+            std::mt19937 rng(grasp_seed + task_id);
 
-            auto [mapping, depth] = GRASPiteration(
+            auto [mapping, depth, nbgate] = GRASPiteration(
                 circuit,
                 Dist,
                 cost_func,
@@ -503,18 +553,28 @@ GRASP(
                 fitnessOG,
                 alpha,
                 task_id,
-                rng
+                rng,
+                minimize_swaps
             );
+
+            if (callback) iteration_mappings[task_id] = mapping;
 
             #pragma omp critical
             {
-                if (depth < best_depth) {
+                if (is_grasp_better(depth, nbgate,best_depth, best_nbgate,minimize_swaps)) {
                     best_mapping = std::move(mapping);
                     best_depth = depth;
+                    best_nbgate = nbgate;
                 }
             }
         }
     }
+
+    if (callback) {
+    for (int i = 0; i < num_iteration; ++i)
+        callback(i, iteration_mappings[i]);
+    }
+
 
     return {best_mapping, best_depth};
 }

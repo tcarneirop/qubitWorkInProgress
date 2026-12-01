@@ -30,7 +30,6 @@
 #include "heuristic_parameters.hpp"
 
 
-//@todo: print only the useful information
 
 struct PythonGuard {
     ~PythonGuard() { Py_Finalize(); }
@@ -202,7 +201,6 @@ int main(int argc, char* argv[]) {
         double total_time =
         std::chrono::duration<double>(total_end - total_start).count();
 
-        //@TODO: correct qubits for printing the results
         print_heuristic_results(initial_mapping, initial_result, best_mapping, best_result, params,
              evaluations,total_routing_time,total_time, num_logical);
 
