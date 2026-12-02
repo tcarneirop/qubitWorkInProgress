@@ -21,6 +21,11 @@
 #include "topology_utils.hpp"
 #include "pipeline_utils.hpp"
 
+
+// time ./sabre_bench_topology.exe ../NEW_Bechmark/sym9_148.qasm --runs 50 --topology boeblingen --optimization-level 2 --pipeline 
+
+
+
 /* RAII wrappers guarantee cleanup, including when a run throws. */
 struct TargetDeleter {
     PyObject *owner = nullptr;

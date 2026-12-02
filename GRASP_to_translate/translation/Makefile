@@ -1,7 +1,12 @@
 
 CXX = g++
-CXXFLAGS = -O3 -std=c++17 -fopenmp -I../../qiskit_c
-LDFLAGS = -fopenmp
+CXXFLAGS = -O3 -std=c++17 -fopenmp \
+           -I../../qiskit_c \
+           -DQISKIT_PYTHON_EXTENSION \
+           -I$(VIRTUAL_ENV)/lib/python3.12/site-packages/qiskit/capi/include \
+           $(shell python3-config --includes)
+
+LDFLAGS = -fopenmp $(shell python3-config --embed --ldflags)
 
 TARGET = grasp_exe
 

@@ -30,16 +30,19 @@ for heuristic in 2 3; do
     echo "=== ${heuristic}-change: Routing only ==="
 
     ./heuristics_topology.exe "$QASM" \
-        "$heuristic" 5 0 0 0 0 melbourne asap 128 42 \
+        "$heuristic" 5 0 0 0 0 melbourne asap 0 128 42 \
         || exit 1
 
     echo "=== ${heuristic}-change: Full pipeline ==="
 
     ./heuristics_topology.exe "$QASM" \
-        "$heuristic" 5 0 1 1 1 melbourne asap 128 42 \
+        "$heuristic" 5 0 1 1 1 melbourne asap 0 128 42 \
         || exit 1
 
 done
 
 echo
+echo "=== ALL VALIDATION TESTS PASSED ==="
+echo "To activate the validated Python environment, run:"
+echo "source $(pwd)/.venv_test/bin/activate"
 echo "=== ALL VALIDATION TESTS PASSED ==="

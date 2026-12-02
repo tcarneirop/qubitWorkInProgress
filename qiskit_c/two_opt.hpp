@@ -52,7 +52,9 @@ inline bool two_opt(
     #else
     void* py_target = nullptr,
     #endif
-    const char* scheduling = "asap"
+    const char* scheduling = "asap",
+    bool recursive = false,
+    std::mt19937_64* shared_rng = nullptr
 
 ) {
     //const uint32_t num_physical = initial_mapping.size();
@@ -63,7 +65,8 @@ inline bool two_opt(
      * For 16 physical qubits:
      * 16 * 15 / 2 = 120 candidates.
      */
-    std::mt19937_64 rng(sabre_seed);
+    std::mt19937_64 local_rng(sabre_seed);
+    std::mt19937_64& rng = shared_rng ? *shared_rng : local_rng;
     
     for (uint32_t i = 0; i < num_logical; i++) {
         for (uint32_t j = i + 1; j < num_logical; j++) {
@@ -77,16 +80,36 @@ inline bool two_opt(
              * with its own independent physical DAG.
              */
             MappingResult result;
+            const int64_t candidate_seed = static_cast<int64_t>(rng() >> 1);
+
+             #ifdef VERBOSE
+            std::cout << "Evaluation: " << evaluations
+            << " Seed: " << candidate_seed << "\n";
+            #endif
 
             if (!evaluate_mapping(
                 logical_dag, target, candidate,
-                num_logical, result, static_cast<int64_t>(rng()),
+                num_logical, result, candidate_seed,
                 num_trials, optimization_level, translate, optimize,
                 schedule, py_target, scheduling)) 
             {
                 std::cerr << "ERROR: Candidate evaluation failed\n";
                 return false;
             }
+
+            #ifdef VERBOSE
+            std::cout << "Evaluation: " << evaluations
+          << " Seed: " << candidate_seed
+          << " Depth: " << result.depth
+          << " SWAPs: " << result.swaps
+          << " Mapping: ";
+            
+
+            for (auto q : candidate)
+                std::cout << q << " ";
+
+            std::cout << "\n";
+            #endif
 
             evaluations++;
             total_routing_time += result.time;
@@ -106,7 +129,23 @@ inline bool two_opt(
             if (is_better(result, best_result, schedule)) {
                 best_mapping = candidate;
                 best_result = result;
-            }
+
+                
+                if (recursive) {
+                    std::cout<<"Recursive Call\n";
+                    if (!two_opt(
+                        logical_dag, target, candidate,
+                        num_logical, best_mapping, best_result,
+                        evaluations, total_routing_time,
+                        sabre_seed, num_trials, optimization_level,
+                        translate, optimize, schedule,
+                        py_target, scheduling, recursive, &rng))
+                    {
+                        return false;
+                    }
+                }
+            }//is_Better
+
         }
     }
 

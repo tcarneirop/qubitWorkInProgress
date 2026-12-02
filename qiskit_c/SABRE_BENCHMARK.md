@@ -26,19 +26,19 @@ make sabre-bench
 ./sabre_benchmark.exe ../NEW_Bechmark/ising_model_16.qasm --runs 20 --seed 42 --csv ising_sabre.csv
 ```
 
-All options have defaults except the QASM filename. `--seed-step 1` uses seeds 42, 43, 44, ...; `--seed-step 0` repeats the same seed across runs. The latter is useful for timing variation; it does not independently explore distinct SABRE random starts. Fixed seeds improve reproducibility but do not guarantee bitwise-identical timing or outcomes across different software/hardware environments.
+All options have defaults except the QASM filename. If `--seed` is omitted, a random base seed is generated. `--seed-step 1` uses seeds 42, 43, 44, ...; `--seed-step 0` repeats the same seed across runs. The latter is useful for timing variation; it does not independently explore distinct SABRE random starts. Fixed seeds improve reproducibility but do not guarantee bitwise-identical timing or outcomes across different software/hardware environments.
 
 ## Metrics and experimental constraints
 
 - `seconds`: wall-clock duration of the standalone SABRE Layout + Routing call only. Parsing, circuit creation, target creation, counts and CSV writing are excluded.
 - `swaps`: number of `swap` operations in the resulting circuit, **before** any subsequent decomposition of SWAPs into basis gates.
 - `instructions`, `gates`, `depth`: measured on the post-SABRE physical circuit, using the project’s existing `circuit_metrics.hpp` helpers.
-- `best`: minimum SWAP count, with depth then elapsed time used as tie-breakers.
+- Best-run summaries are described below.
 - `sample_stddev`: sample standard deviation (denominator `N-1`); zero for a single run.
 - A clean `QkCircuit` is reconstructed from `ParsedCircuit` before **every** invocation: the standalone pass modifies its input in place.
 - Same Albatroz target and SABRE parameters for all runs. No `optimization_level = 3`, gate optimization or scheduling is performed.
 - The benchmark currently assumes circuits supported by `qasm_parser.hpp` and `qiskit_circuit.hpp` and at most 16 logical qubits.
-- A CSV includes one row per run: `run,seed,seconds,instructions,gates,swaps,depth`.
+- A CSV includes one row per run: `run,seed,seconds,pipeline_seconds,instructions,gates,swaps,depth,makespan_seconds`.
 - For comparative experiments also record Qiskit version, CPU, Rayon thread count (`RAYON_NUM_THREADS`), compiler/build flags and machine load; do not draw conclusions from one run.
 
 ## Reusing for other algorithms
@@ -58,6 +58,48 @@ make sabre-bench-topology
 ./sabre_bench_topology.exe ../NEW_Bechmark/sym9_146.qasm --topology washington --runs 3 --seed 42 --pipeline --optimization-level 1 --scheduling asap --csv washington.csv
 ```
 
-Without `--pipeline`, only SABRE Layout + Routing runs. With it, `pipeline_utils.hpp` performs Translation, Optimization and Scheduling via the shared `scheduling_utils.hpp`. `--scheduling` accepts `asap` (default) or `alap`. The full pipeline rejects Albatroz because it requires a Python target. Other topology names are resolved dynamically through `FakeProviderForBackendV2`. The routing SWAP count is collected before translation; gates, instructions and depth are measured on the optimized circuit before scheduling delays. `seconds` measures Layout + Routing; `pipeline_seconds` measures from the same start through Scheduling and makespan estimation, including intermediate work. `makespan_seconds` estimates the target circuit duration, not actual device runtime. Zero pipeline/makespan values indicate those stages were not requested. CSV/terminal rows in the latest validated version use `run,seed,seconds,pipeline_seconds,instructions,gates,swaps,depth,makespan_seconds`. Best structural result is selected by depth, SWAPs, then time; a separate best makespan is reported when scheduling is active.
+Without `--pipeline`, only SABRE Layout + Routing runs. With it, `pipeline_utils.hpp` performs Translation, Optimization and Scheduling via the shared `scheduling_utils.hpp`. `--scheduling` accepts `asap` (default) or `alap`. The full pipeline rejects Albatroz because it requires a Python target. Other topology names are resolved dynamically through `FakeProviderForBackendV2`. The routing SWAP count is collected before translation; gates, instructions and depth are measured on the optimized circuit before scheduling delays. `seconds` measures Layout + Routing; `pipeline_seconds` measures from the same start through Scheduling and makespan estimation, including intermediate work. `makespan_seconds` estimates the target circuit duration, not actual device runtime. Zero pipeline/makespan values indicate those stages were not requested. CSV/terminal rows in the latest validated version use `run,seed,seconds,pipeline_seconds,instructions,gates,swaps,depth,makespan_seconds`. The summary reports three best-run criteria as described below.
 
 Washington (127 qubits) and Montreal (27 qubits) completed full-pipeline tests. Washington seed 42 at level 1 returned 587 gates, depth 364, 79 routing SWAPs and estimated makespan 0.00012519111111111136 s in the reported ASAP run. Cairo failed during Translation in one full-pipeline test; the cause remains unknown. The pipeline was extracted to `pipeline_utils.hpp` and the user reported successful validation. These tests are not a controlled hardware or scheduling comparison. The heuristics use a separate mapping/routing flow and reuse only the Scheduling helper.
+
+## Current CLI and reporting
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--runs` | 10 | Independent benchmark runs |
+| `--seed` | random | Base seed |
+| `--seed-step` | 1 | Increment between run seeds; 0 repeats the seed |
+| `--iterations` | 4 | SABRE forward/backward refinement iterations |
+| `--swap-trials` | 20 | SABRE routing trials |
+| `--random-trials` | 20 | Random layout trials |
+| `--topology` | albatroz | Target name (dynamic benchmark) |
+| `--pipeline` | off | Translation, Optimization and Scheduling (dynamic benchmark) |
+| `--optimization-level` | 0 | Later-stage optimization level, 0–3 |
+| `--scheduling` | asap | asap or alap |
+| `--csv` | unset | Optional per-run CSV output |
+
+```bash
+./sabre_bench_topology.exe ../NEW_Bechmark/sym9_146.qasm \
+    --runs 10 --iterations 10 --swap-trials 20 --random-trials 20 \
+    --topology melbourne --optimization-level 3 --pipeline --seed 42
+```
+
+The summary reports the mean and sample standard deviation for SABRE time, pipeline time (when enabled), SWAP count, gate count, depth and makespan (when available). The best-solutions table contains:
+
+- **Best by depth:** lowest depth, then SWAP count, then SABRE time.
+- **Best by SWAPs:** lowest SWAP count, then depth, then SABRE time.
+- **Best by makespan:** lowest positive estimated makespan, when available.
+
+Every column describes one complete run. Gate count is reported for that run, not independently minimized. Gate count after translation/optimization is not necessarily a fixed function of pre-translation SWAP count. The CSV schema is unchanged.
+
+### Parser correction (December 2, 2026)
+
+The previous `parse_benchmark_args()` revision silently ignored `--iterations`, `--swap-trials`, `--random-trials` and `--seed-step`. The correction adds all four branches and rejects unknown options. The driver already forwards the three SABRE parameters to `run_sabre_layout()` and computes each seed as `seed + i * seed_step`. Older measurements that attempted to override those defaults must be treated accordingly. Verify the corrected build with:
+
+```bash
+./sabre_bench_topology.exe ../NEW_Bechmark/sym9_146.qasm \
+    --runs 2 --iterations 7 --swap-trials 13 --random-trials 17 \
+    --seed 42 --seed-step 3 --topology melbourne
+```
+
+Expected configuration: `iterations=7 swap_trials=13 random_trials=17`, seeds 42 and 45. This is a proposed regression check, not a recorded successful run. Confirm the local `layout_utils.hpp` forwarding to the C API as well.

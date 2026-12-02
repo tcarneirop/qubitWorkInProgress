@@ -29,6 +29,11 @@
 #include "scheduling_utils.hpp"
 #include "heuristic_parameters.hpp"
 
+// ./heuristics_topology.exe ../NEW_Bechmark/sym9_148.qasm 2 5 2 1 1 1 boeblingen
+// ./heuristics_topology.exe ../NEW_Bechmark/sym9_148.qasm 2 10 0 0 0 0 boeblingen
+
+
+
 struct PythonGuard {
     ~PythonGuard() { Py_Finalize(); }
 };
@@ -174,7 +179,7 @@ int main(int argc, char* argv[]) {
                 best_mapping, best_result, evaluations,
                 total_routing_time, params.sabre_seed, params.num_trials,
                 params.optimization_level, params.translate, params.optimize,
-                params.schedule, py_target, params.scheduling.c_str()
+                params.schedule, py_target, params.scheduling.c_str(), params.recursive
             );
         }
         else if (params.heuristic == 3) {
@@ -183,7 +188,7 @@ int main(int argc, char* argv[]) {
                 best_mapping, best_result, evaluations,
                 total_routing_time, params.sabre_seed, params.num_trials,
                 params.optimization_level, params.translate, params.optimize,
-                params.schedule, py_target, params.scheduling.c_str()
+                params.schedule, py_target, params.scheduling.c_str(), params.recursive
             );
         }
         if (!success) {
@@ -200,7 +205,7 @@ int main(int argc, char* argv[]) {
         std::chrono::duration<double>(total_end - total_start).count();
 
         print_heuristic_results(initial_mapping, initial_result, best_mapping, best_result, params,
-             evaluations,total_routing_time,total_time );
+             evaluations,total_routing_time,total_time, num_logical);
 
         /*
          * Step 7: Release shared Qiskit objects.

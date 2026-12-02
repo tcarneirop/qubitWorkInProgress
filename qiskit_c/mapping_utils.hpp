@@ -16,12 +16,13 @@
 /*
  * Print a complete physical-qubit mapping.
  */
-void print_mapping(const std::vector<uint32_t>& mapping) {
+void print_mapping(const std::vector<uint32_t>& mapping,  uint32_t num_logical) {
 
-    for (size_t i = 0; i < mapping.size(); i++) {
+    for (size_t i = 0; i < num_logical; i++) {
         std::cout << mapping[i]
                   << (i + 1 == mapping.size() ? "\n" : " ");
     }
+    std::cout<<"\n";
 }
 
 /*

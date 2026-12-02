@@ -27,9 +27,6 @@ inline QkTranspileLayout* run_sabre_layout(
     size_t num_random_trials = 20
 ) {
 
-    
-    std::mt19937_64 rng(std::random_device{}());
-     
     ///for us, the   size_t num_swap_trials = 20 
     /* Initialize SABRE options. */
     QkSabreLayoutOptions options = qk_sabre_layout_options_default();
