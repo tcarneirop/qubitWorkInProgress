@@ -137,6 +137,10 @@ The application evaluates the routing cost of the given mapping on the selected 
 
 A separate implementation based on the Qiskit 2.6.2 C API is available in the [`qiskit_c`](./qiskit_c) directory.
 
-It includes SABRE benchmarks, configurable routing trials, non-recursive 2-change and 3-change heuristics, dynamic hardware topology loading, circuit translation, optimization, and scheduling.
+It includes SABRE benchmarks, configurable routing trials, recursive and non-recursive 2-change and 3-change heuristics, dynamic hardware topology loading, circuit translation, optimization, and scheduling.
 
 Installation, validation, and usage are documented in [`qiskit_c/README.md`](./qiskit_c/README.md).
+
+## GRASP integration
+
+The [GRASP driver](GRASP_to_translate/translation/README.md) combines custom SABRE construction/local search with optional Qiskit makespan evaluation. The standalone Qiskit SABRE benchmark reports best runs by depth, SWAP count and makespan, including gate count for each selected run. See the [benchmark documentation](qiskit_c/SABRE_BENCHMARK.md).

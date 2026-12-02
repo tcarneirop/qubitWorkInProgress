@@ -65,7 +65,9 @@ using IterationCallback = std::function<void(
 inline std::pair<int, int> fitness_cpp_swap(
     const ParsedCircuit& circuit,
     const std::vector<int>& mapping,
-    const DistanceMatrix& Dist)
+    const DistanceMatrix& Dist,
+    const int num_trials = 1,
+    const uint32_t sabre_seed = 42)
 {
     const int N = static_cast<int>(Dist.size());
 
@@ -86,9 +88,9 @@ inline std::pair<int, int> fitness_cpp_swap(
         circuit.n,
         1,
         mapping.data(),
-        42,
-        1,
-        0
+        sabre_seed,
+        num_trials,
+        1
     );
 
     return {results[0].depth, results[0].num_gates};
@@ -97,17 +99,21 @@ inline std::pair<int, int> fitness_cpp_swap(
 inline double fitness_cpp_gates(
     const ParsedCircuit& circuit,
     const std::vector<int>& mapping,
-    const DistanceMatrix& Dist)
+    const DistanceMatrix& Dist,
+    const int num_trials = 1,
+    const uint32_t sabre_seed = 42)
 {
     return static_cast<double>(
-        fitness_cpp_swap(circuit, mapping, Dist).second
+        fitness_cpp_swap(circuit, mapping, Dist,num_trials,sabre_seed).second
     );
 }
 
 inline double fitness_cpp(
     const ParsedCircuit& circuit,
     const std::vector<int>& mapping,
-    const DistanceMatrix& Dist)
+    const DistanceMatrix& Dist,
+    const int num_trials = 1,
+    const uint32_t sabre_seed = 42)
 {
     const int N = static_cast<int>(Dist.size());
 
@@ -128,9 +134,9 @@ inline double fitness_cpp(
         circuit.n,
         1,
         mapping.data(),
-        42,
-        1,
-        0
+        sabre_seed,
+        num_trials,
+        1
     );
 
     return static_cast<double>(results[0].depth);
@@ -429,7 +435,7 @@ GRASPiteration(
     //if minimize_swaps == false, original (depth).
     // else minimize_swaps == true, fitness_cpp_gates (gate count)
     //
-    std::vector<int> mapping = GRASPbuild(circuit, Dist,minimize_swaps ? CostFunction(fitness_cpp_gates) : cost_func, alpha,task_id, rng);
+    std::vector<int> mapping = GRASPbuild(circuit, Dist, cost_func, alpha, task_id, rng);
 
     auto end1 = Clock::now();
 
@@ -493,7 +499,7 @@ What do I want here:
 - 
 Executamos as avaliações Qiskit na thread principal, após todas as iterações do GRASP.
 */
-std::pair<std::vector<int>, int>
+std::tuple<std::vector<int>, int, int>
 GRASP(
     const ParsedCircuit& circuit,
     const DistanceMatrix& Dist,
@@ -576,7 +582,7 @@ GRASP(
     }
 
 
-    return {best_mapping, best_depth};
+    return {best_mapping, best_depth, best_nbgate};
 }
 
 

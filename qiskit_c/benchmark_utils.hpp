@@ -52,19 +52,31 @@ struct BenchmarkResult {
 
 inline void print_benchmark_usage(const char* exe) {
     std::cerr
-        << "Usage: " << exe << " <file.qasm> [options]\n"
-        << "  --runs N           Independent runs (default: 10)\n"
-        << "  --seed N           First random seed (default: 42)\n"
-        << "  --seed-step N      Seed increment per run (default: 1; 0=same seed)\n"
-        << "  --iterations N     SABRE forward/backward iterations (default: 4)\n"
-        << "  --swap-trials N    SABRE routing trials (default: 20)\n"
-        << "  --random-trials N  SABRE random layout trials (default: 20)\n"
-        << "  --csv PATH         Write per-run results to CSV\n"
-        << "  --topology NAME    Hardware topology (default: albatroz)\n"
-        << "  --scheduling METHOD  asap or alap (default: asap)\n"
-        ;
-}
+        << "Usage: " << exe << " <file.qasm> [options]\n\n"
 
+        << "Benchmark options:\n"
+        << "  --runs N                Independent runs (default: 10)\n"
+        << "  --seed N                First random seed (default: random)\n"
+        << "  --seed-step N           Seed increment (default: 1)\n"
+        << "  --topology NAME         Hardware topology (default: albatroz)\n"
+        << "  --csv PATH              Write results to CSV\n\n"
+
+        << "SABRE options:\n"
+        << "  --iterations N          Forward/backward iterations (default: 4)\n"
+        << "  --swap-trials N         Routing trials (default: 20)\n"
+        << "  --random-trials N       Random layout trials (default: 20)\n\n"
+
+        << "Pipeline options:\n"
+        << "  --pipeline              Enable full transpilation pipeline\n"
+        << "  --optimization-level N  Optimization level [0-3] (default: 0)\n"
+        << "  --scheduling METHOD     asap or alap (default: asap)\n\n"
+
+        << "Example:\n  "
+        << exe
+        << " ../NEW_Bechmark/sym9_146.qasm"
+        << " --runs 10 --iterations 10 --topology melbourne"
+        << " --optimization-level 3 --pipeline\n";
+}
 /* Strict unsigned-integer parsing: reject negative values and trailing text. */
 inline std::uint64_t parse_uint(const std::string& value, const std::string& flag) {
     if (value.empty() || value[0] == '-') {
@@ -145,9 +157,18 @@ inline BenchmarkOptions parse_benchmark_args(int argc, char* argv[]) {
             if (value != "asap" && value != "alap") throw std::invalid_argument("Scheduling must be asap or alap");
             opt.scheduling = value;
         }
+        else if (flag == "--iterations")
+            opt.max_iterations = checked_size(parse_uint(value, flag), flag);
+        else if (flag == "--swap-trials")
+            opt.num_swap_trials = checked_size(parse_uint(value, flag), flag);
+        else if (flag == "--random-trials")
+            opt.num_random_trials = checked_size(parse_uint(value, flag), flag);
+        else if (flag == "--seed-step")
+            opt.seed_step = parse_uint(value, flag);
+        else
+            throw std::invalid_argument("Unknown argument: " + flag);
 
 
-        // Continue with your existing else-if options.
     }
 
 
@@ -201,68 +222,189 @@ inline void write_benchmark_rows(
 
     out.precision(old_precision);
 }
+inline void print_benchmark_results(
+    const std::vector<BenchmarkResult>& results)
+{
+    if (results.empty())
+        return;
 
-inline void print_benchmark_results(const std::vector<BenchmarkResult>& results) {
-
-
-    std::cout << "\nRun results (time excludes parsing, circuit construction, metrics):\n";
+    std::cout << "\n=== INDIVIDUAL RUNS ===\n";
 
     write_benchmark_rows(std::cout, results);
 
+    const auto old_flags = std::cout.flags();
+    const auto old_precision = std::cout.precision();
 
-    /* Arithmetic mean and sample standard deviation (N-1). */
+    const bool has_pipeline = std::any_of(
+        results.begin(), results.end(),
+        [](const BenchmarkResult& r) {
+            return r.pipeline_seconds > 0.0;
+        }
+    );
+
+    const bool has_makespan = std::any_of(
+        results.begin(), results.end(),
+        [](const BenchmarkResult& r) {
+            return r.makespan_seconds > 0.0;
+        }
+    );
+
+    // Summary statistics
     auto report = [&](const char* name, auto extract) {
-        double sum = 0;
-        for (const auto& r : results) sum += extract(r);
+        double sum = 0.0;
+
+        for (const auto& r : results)
+            sum += extract(r);
+
         const double mean = sum / results.size();
-        double squared = 0;
+
+        double squared = 0.0;
+
         for (const auto& r : results) {
             const double delta = extract(r) - mean;
             squared += delta * delta;
         }
+
         const double sd = results.size() > 1
-            ? std::sqrt(squared / (results.size() - 1)) : 0.0;
-        std::cout << name << ": mean=" << mean << " sample_stddev=" << sd << '\n';
+            ? std::sqrt(squared / (results.size() - 1))
+            : 0.0;
+
+        std::cout << std::left  << std::setw(24) << name
+                  << std::right << std::setw(18) << mean
+                  << std::setw(18) << sd << '\n';
     };
-    std::cout << "\nSummary (" << results.size() << " runs):\n";
-    report("seconds", [](const BenchmarkResult& r) { return r.seconds; });
-    report("pipeline_seconds", [](const BenchmarkResult& r) {return r.pipeline_seconds;});
-    report("swaps", [](const BenchmarkResult& r) { return double(r.swaps); });
-    report("depth", [](const BenchmarkResult& r) { return double(r.depth); });
-    report("makespan_seconds", [](const BenchmarkResult& r) {return r.makespan_seconds;});
 
+    std::cout << "\n=== BENCHMARK SUMMARY ("
+              << results.size() << " runs) ===\n\n";
 
-    const auto best = std::min_element(results.begin(), results.end(),
+    std::cout << std::left  << std::setw(24) << "Metric"
+              << std::right << std::setw(18) << "Mean"
+              << std::setw(18) << "Std. dev." << '\n'
+              << std::string(60, '-') << '\n';
+
+    std::cout << std::fixed << std::setprecision(8);
+
+    report("SABRE time (s)",
+        [](const BenchmarkResult& r) { return r.seconds; });
+
+    if (has_pipeline)
+        report("Pipeline time (s)",
+            [](const BenchmarkResult& r) {
+                return r.pipeline_seconds;
+            });
+
+    std::cout << std::setprecision(2);
+
+    report("SWAP count",
+        [](const BenchmarkResult& r) { return double(r.swaps); });
+
+    report("Gate count",
+        [](const BenchmarkResult& r) { return double(r.gates); });
+
+    report("Depth",
+        [](const BenchmarkResult& r) { return double(r.depth); });
+
+    if (has_makespan) {
+        std::cout << std::setprecision(8);
+
+        report("Makespan (s)",
+            [](const BenchmarkResult& r) {
+                return r.makespan_seconds;
+            });
+    }
+
+    // Best solution by depth
+    const auto best_depth = std::min_element(
+        results.begin(), results.end(),
         [](const BenchmarkResult& a, const BenchmarkResult& b) {
-            if (a.depth != b.depth) return a.depth < b.depth;
-            if (a.swaps != b.swaps) return a.swaps < b.swaps;
+            if (a.depth != b.depth)
+                return a.depth < b.depth;
+
+            if (a.swaps != b.swaps)
+                return a.swaps < b.swaps;
+
             return a.seconds < b.seconds;
         });
 
-    const auto best_makespan = std::min_element(
-            results.begin(), results.end(),
-            [](const BenchmarkResult& a, const BenchmarkResult& b) {
-        return a.makespan_seconds < b.makespan_seconds;
-    });
+    // Best solution by SWAP count
+    const auto best_swaps = std::min_element(
+        results.begin(), results.end(),
+        [](const BenchmarkResult& a, const BenchmarkResult& b) {
+            if (a.swaps != b.swaps)
+                return a.swaps < b.swaps;
 
-    const auto print_best = [](const char* criterion, const BenchmarkResult& r) {
-    std::cout << criterion
-              << ": run=" << r.run
-              << " seed=" << r.seed
-              << " swaps=" << r.swaps
-              << " depth=" << r.depth
-              << " seconds=" << r.seconds
-              << " makespan_seconds=" << r.makespan_seconds
-              << '\n';
+            if (a.depth != b.depth)
+                return a.depth < b.depth;
+
+            return a.seconds < b.seconds;
+        });
+
+    // Best solution by makespan
+    const auto best_makespan = std::min_element(
+        results.begin(), results.end(),
+        [](const BenchmarkResult& a, const BenchmarkResult& b) {
+            if (a.makespan_seconds <= 0.0)
+                return false;
+
+            if (b.makespan_seconds <= 0.0)
+                return true;
+
+            return a.makespan_seconds < b.makespan_seconds;
+        });
+
+    // Best solutions table
+    auto row = [&](const char* name, auto extract) {
+        std::cout << std::left << std::setw(24) << name
+                  << std::right
+                  << std::setw(22) << extract(*best_depth)
+                  << std::setw(22) << extract(*best_swaps);
+
+        if (has_makespan)
+            std::cout << std::setw(22) << extract(*best_makespan);
+
+        std::cout << '\n';
     };
 
-    print_best("Best (min depth, then swaps, then time)", *best);
+    std::cout << "\n=== BEST SOLUTIONS ===\n\n";
 
-    if (best_makespan != results.end() &&
-        best_makespan->makespan_seconds > 0.0)
-        print_best("Best (min makespan)", *best_makespan);
-        
+    std::cout << std::left << std::setw(24) << "Metric"
+          << std::right
+          << std::setw(22) << "Best by depth"
+          << std::setw(22) << "Best by SWAPs"
+          << std::setw(22) << "Best by gates";
 
+if (has_makespan)
+    std::cout << std::setw(22) << "Best by makespan";
+
+std::cout << '\n'
+          << std::string(has_makespan ? 112 : 90, '-')
+          << '\n';
+
+    row("Run", [](const BenchmarkResult& r) { return r.run; });
+    row("Seed", [](const BenchmarkResult& r) { return r.seed; });
+    row("SWAP count", [](const BenchmarkResult& r) { return r.swaps; });
+    row("Gate count", [](const BenchmarkResult& r) { return r.gates; });
+    row("Depth", [](const BenchmarkResult& r) { return r.depth; });
+
+    std::cout << std::setprecision(8);
+
+    row("SABRE time (s)",
+        [](const BenchmarkResult& r) { return r.seconds; });
+
+    if (has_pipeline)
+        row("Pipeline time (s)",
+            [](const BenchmarkResult& r) {
+                return r.pipeline_seconds;
+            });
+
+    if (has_makespan)
+        row("Makespan (s)",
+            [](const BenchmarkResult& r) {
+                return r.makespan_seconds;
+            });
+
+    std::cout.flags(old_flags);
+    std::cout.precision(old_precision);
 }
 
 inline void write_benchmark_csv(const std::string& path, const std::vector<BenchmarkResult>& results)

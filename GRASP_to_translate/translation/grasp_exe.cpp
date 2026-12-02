@@ -22,8 +22,9 @@
 #include "../../qiskit_c/mapping_utils.hpp"
 #include "../../qiskit_c/heuristic_parameters.hpp"
 
-//./grasp_exe -c ../../NEW_Bechmark/sym9_146.qasm  -i 500 -t melbourne -a 0.6 -w 12 --optimization-level 3 --schedule --scheduling asap
 
+//
+//RAYON_NUM_THREADS=8 ./grasp_exe -c ../../NEW_Bechmark/sym9_148.qasm  -i 50 -t boeblingen -a 0.6 -w 4 --optimization-level 2 --num-trials 20 --custom-num-trials 5 --schedule --scheduling asap --swap
 
 
 MappingResult evaluate_grasp_iteration(
@@ -109,6 +110,7 @@ int main(int argc, char* argv[])
     int workers = 1;
     HeuristicParameters params;
     bool minimize_swaps = false;
+    int custom_num_trials = 1;
 
     // Help and usage
     if (argc < 2 ||
@@ -213,6 +215,14 @@ int main(int argc, char* argv[])
         else if (arg == "--swaps") {
             minimize_swaps = true;
         }
+        else if (arg == "--custom-num-trials") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing custom-num-trials");
+            custom_num_trials = std::stoi(argv[++i]);
+
+            if (custom_num_trials < 1)
+                throw std::runtime_error("Invalid custom-num-trials");
+        }
         else {
             throw std::runtime_error("Unknown argument: " + arg);
         }
@@ -264,22 +274,22 @@ int main(int argc, char* argv[])
     std::cout << "GRASP iterations: " << iterations << '\n';
     std::cout << "Alpha: " << alpha << '\n';
     std::cout << "Workers: " << workers << '\n';
-    std::cout << "GRASP seed: " << grasp_seed << '\n';
     std::cout << "Full pipeline? "  << params.schedule << '\n';
     std::cout << "Scheduler: "  << params.scheduling<< '\n';
     std::cout << "Minimize swaps: "  << minimize_swaps<< '\n';
-    
-    
+    std::cout << "SABRE Trials -- qiskit): "  << params.num_trials<< '\n';
+    std::cout << "SABRE Trials -- CUSTOM): "  << custom_num_trials<< '\n';
+    std::cout << "SABRE seed: " << params.sabre_seed << '\n';
+    std::cout << "GRASP seed: " << grasp_seed << '\n';
 
-    // Temporary final evaluation using C++ routing
     FinalCostFunction final_fitness =
-        [&Dist](const ParsedCircuit& qc,
-                const std::vector<int>& mapping) -> int {
+        [&Dist, &custom_num_trials, &params](
+            const ParsedCircuit& qc,
+            const std::vector<int>& mapping) -> int {
             return static_cast<int>(
-                fitness_cpp(qc, mapping, Dist)
+                fitness_cpp(qc, mapping, Dist, custom_num_trials, params.sabre_seed)
             );
         };
-
 
     const uint32_t num_logical = static_cast<uint32_t>(circuit.n);
 
@@ -324,15 +334,32 @@ int main(int argc, char* argv[])
         };
     }
 
+//we propagte here the custom_num_trials though &
+    CostFunction build_fitness =
+        [&](const ParsedCircuit& c,
+            const std::vector<int>& m,
+            const DistanceMatrix& d) {
+            return minimize_swaps
+                ? fitness_cpp_gates(c, m, d, custom_num_trials, params.sabre_seed)
+                : fitness_cpp(c, m, d, custom_num_trials, params.sabre_seed);
+        };
+
+    LocalCostFunction local_fitness =
+        [&](const ParsedCircuit& c,
+            const std::vector<int>& m,
+            const DistanceMatrix& d) {
+            return fitness_cpp_swap(c, m, d, custom_num_trials, params.sabre_seed);
+        };
+
 
     // Execute GRASP
     auto start = std::chrono::steady_clock::now();
 
-    auto [best_mapping, best_depth] = GRASP(
+    auto [best_mapping, best_depth, best_nbgate] = GRASP(
         circuit,
         Dist,
-        fitness_cpp,
-        fitness_cpp_swap,
+        build_fitness,
+        local_fitness,
         final_fitness,
         iterations,
         alpha,
@@ -372,6 +399,7 @@ int main(int argc, char* argv[])
         for (int q : best_mapping)
             std::cout << q << ' ';
         std::cout << "\nBest depth: " << best_depth;
+        std::cout << "\nBest number of gates: " << best_nbgate;
     }
     std::cout<< "\nTotal time: " << elapsed << " seconds\n";
 
