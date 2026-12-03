@@ -1,5 +1,5 @@
 
-CXX = g++
+CXX = mpicxx
 CXXFLAGS = -O3 -std=c++17 -fopenmp \
            -I../../qiskit_c \
            -DQISKIT_PYTHON_EXTENSION \
@@ -20,7 +20,8 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CXX) $(OBJS) $(LDFLAGS) -o $@
 
-grasp_exe.o: grasp_exe.cpp grasp.hpp grasp_graph.hpp routing_core.hpp
+grasp_exe.o: grasp_exe.cpp grasp.hpp grasp_graph.hpp routing_core.hpp \
+             grasp_options.hpp grasp_report.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 routing_core.o: routing_core.cpp routing_core.hpp

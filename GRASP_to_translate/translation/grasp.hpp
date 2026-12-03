@@ -62,6 +62,70 @@ using IterationCallback = std::function<void(
 )>;
 
 
+
+MappingResult evaluate_grasp_iteration(
+    int iteration,
+    const std::vector<int>& mapping,
+    const QkDag* logical_dag,
+    const QkTarget* target,
+    PyObject* py_target,
+    uint32_t num_logical,
+    const HeuristicParameters& params
+) {
+    const uint32_t num_physical = qk_target_num_qubits(target);
+
+    // Complete the physical mapping
+    std::vector<uint32_t> qiskit_mapping(
+        mapping.begin(), mapping.end()
+    );
+
+    std::vector<bool> used(num_physical, false);
+
+    for (uint32_t q : qiskit_mapping)
+        used[q] = true;
+
+    for (uint32_t q = 0; q < num_physical; ++q) {
+        if (!used[q])
+            qiskit_mapping.push_back(q);
+    }
+
+    // Evaluate the mapping using Qiskit
+    MappingResult result;
+
+    if (!evaluate_mapping(
+            logical_dag, target, qiskit_mapping,
+            num_logical, result,
+            params.sabre_seed, params.num_trials,
+            params.optimization_level,
+            params.translate, params.optimize,
+            params.schedule, py_target,
+            params.scheduling.c_str()
+        )) {
+        throw std::runtime_error("Mapping evaluation failed");
+    }
+
+    #ifdef VERBOSE
+    // Report iteration results
+    std::cout << "\n=== GRASP Iteration " << iteration + 1
+              << " - Qiskit Results ===\n";
+
+    std::cout << "Mapping: ";
+
+    for (int q : mapping)
+        std::cout << q << ' ';
+
+    std::cout << "\nDepth: " << result.depth
+              << "\nGates: " << result.gates
+              << "\nSWAPs: " << result.swaps
+              << "\nRouting time: " << result.time << " s\n";
+
+    if (params.schedule)
+        std::cout << "Makespan: "
+                  << result.makespan_seconds << " s\n";
+    #endif
+    return result;
+}
+
 inline std::pair<int, int> fitness_cpp_swap(
     const ParsedCircuit& circuit,
     const std::vector<int>& mapping,
@@ -479,6 +543,7 @@ GRASPiteration(
     const double local_time =
         std::chrono::duration<double>(end - start).count();
 
+#ifdef DEBUG
    std::cout << "Build: depth=" << depth1
           << " gates=" << nbgate1
           << " time=" << build_time << " s\n"
@@ -486,6 +551,7 @@ GRASPiteration(
           << " gates=" << nbgate
           << " time=" << local_time << " s"
           << " after " << k << " improvements\n";
+#endif
 
     return {mapping, depth2, nbgate};
 }
