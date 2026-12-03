@@ -239,17 +239,15 @@ inline void print_benchmark_results(
         results.begin(), results.end(),
         [](const BenchmarkResult& r) {
             return r.pipeline_seconds > 0.0;
-        }
-    );
+        });
 
     const bool has_makespan = std::any_of(
         results.begin(), results.end(),
         [](const BenchmarkResult& r) {
             return r.makespan_seconds > 0.0;
-        }
-    );
+        });
 
-    // Summary statistics
+    /* Summary statistics. */
     auto report = [&](const char* name, auto extract) {
         double sum = 0.0;
 
@@ -295,9 +293,6 @@ inline void print_benchmark_results(
 
     std::cout << std::setprecision(2);
 
-    report("SWAP count",
-        [](const BenchmarkResult& r) { return double(r.swaps); });
-
     report("Gate count",
         [](const BenchmarkResult& r) { return double(r.gates); });
 
@@ -313,25 +308,25 @@ inline void print_benchmark_results(
             });
     }
 
-    // Best solution by depth
+    /* Best solution by depth. */
     const auto best_depth = std::min_element(
         results.begin(), results.end(),
         [](const BenchmarkResult& a, const BenchmarkResult& b) {
             if (a.depth != b.depth)
                 return a.depth < b.depth;
 
-            if (a.swaps != b.swaps)
-                return a.swaps < b.swaps;
+            if (a.gates != b.gates)
+                return a.gates < b.gates;
 
             return a.seconds < b.seconds;
         });
 
-    // Best solution by SWAP count
-    const auto best_swaps = std::min_element(
+    /* Best solution by gate count. */
+    const auto best_gates = std::min_element(
         results.begin(), results.end(),
         [](const BenchmarkResult& a, const BenchmarkResult& b) {
-            if (a.swaps != b.swaps)
-                return a.swaps < b.swaps;
+            if (a.gates != b.gates)
+                return a.gates < b.gates;
 
             if (a.depth != b.depth)
                 return a.depth < b.depth;
@@ -339,7 +334,7 @@ inline void print_benchmark_results(
             return a.seconds < b.seconds;
         });
 
-    // Best solution by makespan
+    /* Best solution by makespan. */
     const auto best_makespan = std::min_element(
         results.begin(), results.end(),
         [](const BenchmarkResult& a, const BenchmarkResult& b) {
@@ -352,12 +347,12 @@ inline void print_benchmark_results(
             return a.makespan_seconds < b.makespan_seconds;
         });
 
-    // Best solutions table
+    /* Best solutions table. */
     auto row = [&](const char* name, auto extract) {
         std::cout << std::left << std::setw(24) << name
                   << std::right
                   << std::setw(22) << extract(*best_depth)
-                  << std::setw(22) << extract(*best_swaps);
+                  << std::setw(22) << extract(*best_gates);
 
         if (has_makespan)
             std::cout << std::setw(22) << extract(*best_makespan);
@@ -368,21 +363,19 @@ inline void print_benchmark_results(
     std::cout << "\n=== BEST SOLUTIONS ===\n\n";
 
     std::cout << std::left << std::setw(24) << "Metric"
-          << std::right
-          << std::setw(22) << "Best by depth"
-          << std::setw(22) << "Best by SWAPs"
-          << std::setw(22) << "Best by gates";
+              << std::right
+              << std::setw(22) << "Best by depth"
+              << std::setw(22) << "Best by gates";
 
-if (has_makespan)
-    std::cout << std::setw(22) << "Best by makespan";
+    if (has_makespan)
+        std::cout << std::setw(22) << "Best by makespan";
 
-std::cout << '\n'
-          << std::string(has_makespan ? 112 : 90, '-')
-          << '\n';
+    std::cout << '\n'
+              << std::string(has_makespan ? 90 : 68, '-')
+              << '\n';
 
     row("Run", [](const BenchmarkResult& r) { return r.run; });
     row("Seed", [](const BenchmarkResult& r) { return r.seed; });
-    row("SWAP count", [](const BenchmarkResult& r) { return r.swaps; });
     row("Gate count", [](const BenchmarkResult& r) { return r.gates; });
     row("Depth", [](const BenchmarkResult& r) { return r.depth; });
 
