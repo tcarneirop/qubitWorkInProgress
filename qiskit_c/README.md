@@ -2,13 +2,38 @@
 
 A C++ experimental project using the **Qiskit 2.6.2 C API** to study quantum-circuit placement, SABRE routing, and combinatorial search over logical-to-physical qubit mappings.
 
-The initial hardware target is **Albatroz**, a 16-physical-qubit topology. The project supports reading OpenQASM 2 circuits, evaluating user-specified mappings with SABRE Routing, comparing with standalone SABRE Layout + Routing, and exploring mappings using **non-recursive 2-opt and 3-opt neighborhoods**.
+The project supports the custom **Albatroz** 16-qubit target and dynamic IBM fake backends through the Python-backed C API. The project supports reading OpenQASM 2 circuits, evaluating user-specified mappings with SABRE Routing, comparing with standalone SABRE Layout + Routing, and exploring mappings using 2-opt and 3-opt neighborhoods. Recursive variants have also been reported tested during subsequent development; the non-recursive examples below describe the earlier interface.
+
+## Quick start — installation and validation
+
+From the `qiskit_c` directory, in a regular Bash shell:
+
+```bash
+QISKIT_VENV="$PWD/.venv_test" bash validate_all.sh
+source .venv_test/bin/activate
+```
+
+The integrated script runs the setup and sanity checks, the independent Python smoke test, builds the dynamic-topology executables, and runs the SABRE full pipeline and both 2-change and 3-change searches with and without the full pipeline. Successful completion prints `=== ALL VALIDATION TESTS PASSED ===`.
+
+The setup builds a patched wheel from source, which can take substantially longer than the other checks. Use `bash` to execute the scripts, not `source`; only the virtual-environment activation script should be sourced.
+
+| Script | Responsibility |
+| --- | --- |
+| `download_qiskit.sh` | Clone Qiskit at tag `2.6.2` into the sibling `qiskit` directory. Intended for a clean checkout. |
+| `apply_patch.sh` | Apply the SABRE patch if needed and build the standalone C library. |
+| `setup_qiskit.sh` | Verify or clone the source, apply the patch, build the C library and patched Python wheel, install dependencies and run sanity checks. |
+| `sanity_check.sh` | Check the standalone and Python-backed APIs, default trial count, fake target loading, and ASAP/ALAP scheduling. |
+| `validate_python.sh` | Independent Python smoke test of transpilation and ASAP/ALAP scheduling on Washington. |
+| `validate_all.sh` | Integrated setup, builds and execution tests. |
+
+The integrated validation was successfully executed on November 30, 2026, after separately testing a fresh Qiskit clone and a new Python virtual environment. Seed reproducibility was checked manually for both heuristics. The Python smoke test is not an equivalence test against the C++ pipeline, and the integrated script does not automatically compare repeated-run metrics.
 
 ## Requirements
 
 - A C++17 compiler (tested with `g++`).
 - Rust and Cargo, to build the Qiskit C library from source.
 - The build tools required by Qiskit's `make c` target, including the Qiskit C header generator.
+- Git, Make, Python 3.12, Python development/embedding support, pip and virtual-environment support.
 - Qiskit source code checked out at **tag `2.6.2`**.
 
 The development setup used Rust `1.99.1`, Cargo `1.99.1`, and cbindgen `0.29.4`. These record the tested environment; they are not asserted to be strict minimum supported versions.
@@ -65,12 +90,12 @@ The standalone, locally patched C library and the Python-backed C API are **sepa
 
 The tested environment was Python 3.12.3, Qiskit 2.6.2 and `qiskit-ibm-runtime` 0.52.1. Python development headers, the embedding library, `python3.12-config`, and virtual-environment support are required. On Ubuntu these are provided by the corresponding Python development and venv packages.
 
-To reuse the tested environment:
+To reuse an existing environment, use `setup_qiskit.sh` with `QISKIT_VENV` pointing to it. For a fresh isolated installation (as used in the latest validation):
 
 ```bash
-source ~/qubitWorkInProgress/GRASP_to_translate/.venv/bin/activate
 cd ~/qubitWorkInProgress/qiskit_c
-python -m pip install 'qiskit==2.6.2' 'qiskit-ibm-runtime==0.52.1'
+QISKIT_VENV="$PWD/.venv_test" bash setup_qiskit.sh
+source .venv_test/bin/activate
 python -c 'import sys, qiskit, qiskit_ibm_runtime; print(sys.version); print(qiskit.__version__); print(qiskit_ibm_runtime.__version__); print(qiskit.__file__)'
 python3-config --includes
 python3-config --embed --ldflags
@@ -78,7 +103,7 @@ python3-config --embed --ldflags
 
 ### Build and install the patched Python wheel
 
-After applying the same Rust patch used for `make c`, activate the virtual environment above and run:
+The setup script automates this process. For manual rebuilding, after applying the same Rust patch used for `make c`, activate the virtual environment above and run:
 
 ```bash
 cd ~/qubitWorkInProgress/qiskit
@@ -93,7 +118,7 @@ make sanity_trials
 
 Use an empty wheel output directory (or select the exact wheel). The tested artifact was `qiskit-2.6.2-cp310-abi3-linux_x86_64.whl`; the runtime test returned `Default num_trials: 5`. The upstream `pyproject.toml` uses `setuptools.build_meta` with `setuptools-rust`; `setup.py` builds `qiskit._accelerate` from `crates/pyext/Cargo.toml` and generates the C API headers in `qiskit.capi`. No additional Python routing API patch is needed: native C/Rust calls through `qk_import()` use this patched extension. Do not replace the local wheel with the stock package in subsequent installations.
 
-Alternatively, create a local environment with `python3.12 -m venv .venv`, activate it and install the same pinned packages. Do not run imports from inside the Qiskit source checkout, since the local source tree may shadow the installed package.
+Alternatively, let `setup_qiskit.sh` create its default `.venv` when no environment is selected. Do not run imports from inside the Qiskit source checkout, since the local source tree may shadow the installed package.
 
 ### Accessing a fake backend
 
@@ -116,7 +141,7 @@ Washington was validated with 127 physical qubits, `dt = 2.2222222222222221e-10 
 
 The headers must come from the Python package, not `dist/c/include`. Define `QISKIT_PYTHON_EXTENSION` before including `qiskit.h`, initialize Python, and call `qk_import()` in every translation unit that uses this API before calling its functions. Create the Python `Target`, obtain its `PyObject*`, and call `qk_target_borrow_from_python()`. The borrowed target remains owned by Python; keep the Python object alive and do not call `qk_target_free()` on it.
 
-The validated `sanity_python_target.cpp` uses this approach. The current Makefile already contains this rule:
+The validated `sanity_python_target.cpp` uses this approach. The previously validated Makefile rule was:
 
 ```makefile
 sanity_python: sanity_python_target.cpp
@@ -167,7 +192,7 @@ LIBDIR = $(QISKIT_HOME)/dist/c/lib
 LDFLAGS = -L$(LIBDIR) -Wl,-rpath,$(LIBDIR) -lqiskit
 ```
 
-The current Makefile provides the following targets. Run them from the `qiskit_c` directory.
+The following targets were documented during development; the latest integrated validation explicitly rebuilt `sabre-bench-topology` and `heuristics-topology`. Run them from the `qiskit_c` directory.
 
 | Target | Output | Behavior |
 | --- | --- | --- |
@@ -190,13 +215,13 @@ The current Makefile provides the following targets. Run them from the `qiskit_c
 
 The build targets that use Python require an active Python 3.12 virtual environment and use the installed package's C API headers and Python embedding flags. They do not link the standalone Qiskit library. `QISKIT_HOME` can be overridden for standalone targets.
 
-The current Makefile no longer defines `two-opt`; historical examples below are retained for reference, not as current build commands. The Python-backed driver interface is documented below.
+The earlier Makefile no longer defined `two-opt`; historical examples below are retained for reference, not as current build commands. The Python-backed driver interface is documented below.
 
 ## Dynamic topology benchmark
 
 ```bash
-source ~/qubitWorkInProgress/GRASP_to_translate/.venv/bin/activate
 cd ~/qubitWorkInProgress/qiskit_c
+source .venv_test/bin/activate
 make topology
 ./topology_test.exe cairo
 ./topology_test.exe inexistente
@@ -224,9 +249,7 @@ Validated Washington results for `sym9_146.qasm` (12 logical qubits, 378 origina
 | 0 | 615 | 382 | 79 |
 | 1 | 587 | 364 | 79 |
 
-Layout + Routing was also validated with Cairo (27 physical qubits) and Albatroz (16). These are functional tests, not controlled comparisons between hardware targets. The exact passes controlled by `optimization_level` remain to be investigated.
-
-See [SABRE_BENCHMARK.md](SABRE_BENCHMARK.md) for all CLI options, summary statistics, best-run selection and the parser correction.
+Layout + Routing was also validated with Cairo (27 physical qubits) and Albatroz (16). These are functional tests, not controlled comparisons between hardware targets. The optimization-level semantics are stage-specific; see the fixed-mapping routing notes below.
 
 ## Project components
 
@@ -239,6 +262,7 @@ See [SABRE_BENCHMARK.md](SABRE_BENCHMARK.md) for all CLI options, summary statis
 | `sabre_benchmark_topology.cpp` | Python-backed benchmark with dynamic targets and full pipeline. |
 | `pipeline_utils.hpp` | Translation, Optimization and Scheduling for the SABRE benchmark. |
 | `scheduling_utils.hpp` | Shared Python Scheduling bridge and duration estimation. |
+| `heuristic_parameters.hpp` | Store heuristic parameters and parse positional CLI arguments. |
 | `heuristics_topology.cpp` | Dynamic-target 2-change/3-change driver with optional Scheduling. |
 | `sanity_trials.cpp` | Verify the patched C API default trial count through the Python extension. |
 | `benchmark_utils.hpp` | Benchmark arguments, results and CSV utilities. |
@@ -318,7 +342,13 @@ Defaults are `sabre_seed = 42` and `num_trials = 5`. The configurable `num_trial
 
 Each candidate is evaluated using a fresh physical DAG and routing state. The original logical DAG is preserved.
 
-## 2-opt and 3-opt
+### Stage-specific optimization levels
+
+The fixed-mapping evaluator explicitly calls Routing with level 0, regardless of the CLI optimization level. In the inspected Qiskit 2.6.2 implementation, this branch checks connectivity and runs SABRE when necessary; levels 1–3 of the routing stage do not run that SABRE branch. The requested CLI level is retained for subsequent Translation and Optimization options. The standalone SABRE Layout + Routing benchmark uses its own layout API and does not take an optimization-level argument for that operation.
+
+The native Optimization stage has level-dependent passes: level 0 has no optimization-pass branch; level 1 uses single-qubit optimization and inverse cancellation; level 2 adds block consolidation, synthesis, identity removal and commutation cancellation; level 3 repeats more extensive optimization and may perform a final VF2 layout update. Consequently, the printed candidate initial mapping need not describe the final physical placement at level 3. These observations concern the inspected 2.6.2 implementation, not a general guarantee for other Qiskit releases.
+
+## Non-recursive 2-opt and 3-opt
 
 Both heuristics start with an initial random logical-to-physical assignment and evaluate neighbors with fixed-mapping SABRE Routing. The primary objective is to **minimize depth** (or makespan when Scheduling is enabled), with pre-translation SWAP count as the tie-breaker.
 
@@ -327,12 +357,12 @@ The complete physical mapping has one entry per physical qubit (16 for Albatroz,
 - **2-opt:** swap every pair of positions `i < j`. Number of neighbors: `L(L-1)/2`.
 - **3-opt:** for every triple `i < j < k`, evaluate the five non-identity permutations of the three selected entries. Number of evaluations: `5 * C(L,3)`. Some 2-change-equivalent neighbors may recur across triples.
 
-By default each search explores one neighborhood. With recursive search enabled, an improving incumbent triggers exploration of its neighborhood. The original neighborhood loops are retained.
+Each search explores **one neighborhood** of the initial mapping; it is not a recursive or repeated-improvement local search.
 
 ### Command line
 
 ```text
-./heuristics_topology.exe <file.qasm> <2|3> <num_trials> [optimization_level] [translate: 0|1] [optimize: 0|1] [schedule: 0|1] [topology] [asap|alap] [recursive:0|1] [mapping_seed] [sabre_seed]
+./heuristics_topology.exe <file.qasm> <2|3> <num_trials> [optimization_level] [translate: 0|1] [optimize: 0|1] [schedule: 0|1] [topology] [asap|alap] [mapping_seed] [sabre_seed]
 ```
 
 ```bash
@@ -342,15 +372,18 @@ RAYON_NUM_THREADS=1 ./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 3 5 
 RAYON_NUM_THREADS=1 ./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 2 5 0 1 1 1 washington asap
 ```
 
-Defaults: optimization level 0, all three stage flags off, Albatroz, ASAP, non-recursive search, and randomly generated mapping and SABRE seeds. Explicit seeds make the candidate sequence reproducible in the tested configuration. Neighbor routing seeds are drawn from a generator seeded with the supplied SABRE seed; generated seeds are nonnegative (`rng() >> 1`). Scheduling requires Translation, Optimization and a Python-owned target. Fixed-mapping Routing always uses level 0; the requested optimization level applies to the later native stages.
+Defaults: optimization level 0, all three stage flags off, Albatroz, ASAP. The two optional seeds are generated using `std::random_device` when omitted. The initial mapping uses a seeded generator, and the neighbor routing seeds are generated from the supplied SABRE seed using `std::mt19937_64`. The driver reports the seeds used. Supply both seeds to reproduce the search under the same experimental configuration.
 
-Example with explicit seeds and recursive search:
+Scheduling requires both preceding flags and a Python-owned target. Albatroz supports the native stages but not Scheduling in this implementation. The heuristic full pipeline was validated at level 0 in the integrated tests; levels 1 and 3 were also tested successfully on Montreal after separating the routing stage's optimization level from the requested later-stage optimization level. Level 2 has not been separately confirmed here.
+
+For example, run each of the following commands twice to check reproducibility:
 
 ```bash
-./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 2 5 2 1 1 1 melbourne asap 1 128 42
+./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 2 5 0 1 1 1 melbourne asap 128 42
+./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 3 5 0 1 1 1 melbourne asap 128 42
 ```
 
-The user reported functional checks with and without the pipeline, and with and without optimization, on December 2, 2026. These are not controlled quality comparisons.
+Both repeated-run tests produced identical results in the November 30 validation. Execution times are not expected to be identical.
 
 The existing standalone `heuristics.exe` remains separate; its positional CLI ends at `[optimize: 0|1]`. The older `two_opt_test.exe` interfaces are historical.
 
@@ -401,19 +434,39 @@ For comparable experiments, keep the following fixed or record them explicitly:
 - Number of internal SABRE trials.
 - Selected heuristic and the logical-qubit count.
 - Rayon thread count and CPU configuration.
-- SWAP count, circuit depth, makespan (when enabled), stage flags, scheduling method, accumulated routing time, and complete evaluation time. Record both initial seeds and the recursive-search flag for controlled comparisons.
+- SWAP count, circuit depth, makespan (when enabled), stage flags, scheduling method, accumulated routing time, and complete evaluation time. Record both base seeds to reproduce the generated neighbor-seed sequence; also retain the software versions and execution configuration.
 
 The `qiskit-2.6.2-sabre-routing.patch` file should be regenerated from the Qiskit checkout after any further Rust or C API changes, as described in the [patch document](QISKIT_2_6_2_SABRE_ROUTING_PATCH.md).
 
-## GRASP integration
-
-The separate GRASP driver in `GRASP_to_translate/translation` uses custom SABRE for construction and local search, and can evaluate the winning mapping of each iteration with the complete Qiskit pipeline. See its [README](../GRASP_to_translate/translation/README.md) for objectives, seeds, trial counts and examples. OpenMP parallelizes GRASP iterations; Qiskit evaluations currently run sequentially after that region. MPI evaluation is future work.
-
 ## Current scope
 
-This project is an experimental framework for mapping evaluation and performance studies, rather than a complete quantum compiler. Future work includes investigating optimization-level semantics across stages, additional local-search heuristics, pruning, MPI evaluation of independent mappings, and systematic performance-portability experiments. The current results do not demonstrate quantum computational advantage.
+This project is an experimental framework for mapping evaluation and performance studies, rather than a complete quantum compiler. The recursive 2-change and 3-change variants were subsequently implemented and reported tested. The earlier positional CLI examples in this document predate the recursive option; consult the current driver before reusing them. Further work includes candidate-level parallelism, pruning and systematic performance studies. The current results do not demonstrate quantum computational advantage.
 
-## Functional validation (patched Python-backed API)
+## Integrated validation (November 30, 2026)
+
+| Test | Result |
+| --- | --- |
+| Fresh clone, patch and standalone C build | PASS |
+| New Python 3.12 environment and patched wheel | PASS |
+| Standalone and Python-backed `num_trials` default (5) | PASS |
+| Washington target and ASAP/ALAP sanity checks | PASS |
+| Independent Python full-pipeline smoke test | PASS |
+| Dynamic-topology SABRE benchmark and heuristics builds | PASS |
+| 2-change and 3-change, routing-only and full pipeline | PASS |
+| Repeated runs with explicit seeds (both heuristics, manual) | PASS |
+| `validate_all.sh` | PASS |
+
+The command used in the November 30 integrated validation is shown below. The later parser correction revealed that the earlier revision silently ignored `--iterations`, `--swap-trials`, `--random-trials` and `--seed-step`; do not assume the requested iteration count was effective in that earlier run:
+
+```bash
+./sabre_bench_topology.exe ../NEW_Bechmark/sym9_146.qasm \
+    --topology melbourne --scheduling alap --runs 1 --iterations 1 \
+    --seed 42 --optimization-level 0 --pipeline
+```
+
+A separate Melbourne full-pipeline run with four layout iterations produced 573 optimized gates, 65 pre-translation SWAPs, depth 335 and makespan 0.00022896 s (seed 16832559902832093273). This is a functional example, not a performance baseline for the one-iteration validation command.
+
+## Earlier functional validation (patched Python-backed API)
 
 Reported runs on `sym9_146.qasm`, 12 logical qubits, level 0, five routing trials and one Rayon thread:
 
@@ -425,4 +478,28 @@ Reported runs on `sym9_146.qasm`, 12 logical qubits, level 0, five routing trial
 | Montreal | 3-change | ALAP | 0.000140345 | 0.000115499 | 410 | 108 | 1100 |
 | Washington | 2-change | ASAP | 0.00015648 | 0.000153252 | 419 | 149 | 66 |
 
-These are functional tests, not controlled comparisons of scheduling methods or search quality. The no-Scheduling path and Albatroz rejection were also tested. Cairo Layout + Routing worked, but Translation failed in a full-pipeline test; its cause is not established. Detailed optimization-pass comparisons remain future work; fixed-mapping routing uses level 0 independently of the requested later-stage optimization level. Timing of the full heuristic includes all enabled stages and Python overhead, while accumulated Routing time measures only native Routing calls.
+These are functional tests, not controlled comparisons of scheduling methods or search quality. The no-Scheduling path and Albatroz rejection were also tested. Cairo Layout + Routing worked, but Translation failed in a full-pipeline test; its cause is not established. Stage-specific optimization-level behavior is summarized above; further controlled experiments are pending. Timing of the full heuristic includes all enabled stages and Python overhead, while accumulated Routing time measures only native Routing calls.
+
+## GRASP integration and MPI (December 2026)
+
+The separate GRASP driver under `../GRASP_to_translate/translation` reuses the Python-backed C API, target loading, mapping evaluation and scheduling helpers from this directory. Its Makefile now uses `mpicxx` with the existing OpenMP and Python embedding flags. No new MPI requirement is implied for the standalone Qiskit benchmark or heuristic executables.
+
+Each rank initializes its own Python interpreter, imports the C API and loads its own target. Native/Python objects are process-local; only mapping integers and scalar result metrics are communicated by MPI. Qiskit evaluation uses fixed-mapping Routing, followed by Translation, Optimization and Scheduling when the GRASP `--schedule` flag is enabled. The custom SABRE implementation remains responsible for construction/local-search fitness. The Qiskit trial count (`--num-trials`) is distinct from the custom trial count (`--custom-num-trials`).
+
+With the patched environment active, from the GRASP build directory:
+
+```bash
+RAYON_NUM_THREADS=8 mpirun -np 2 --bind-to none ./grasp_exe \
+    -c ../../NEW_Bechmark/sym9_146.qasm \
+    -i 1000 -t boeblingen -a 0.6 -w 8 \
+    --optimization-level 2 --num-trials 20 --custom-num-trials 1 \
+    --schedule --scheduling asap
+```
+
+The current driver executes 1,000 iterations per rank in this example. MPI support has been compiled and exercised on one machine (Open MPI 4.1.6, GCC 13.3.0). `MPI_THREAD_FUNNELED` restricts MPI calls to the initializing thread; each rank can still use OpenMP and Rayon. See the [project README](../README.md#hybrid-mpi--openmp--qiskit-execution) for timing, affinity and preliminary performance. The GRASP driver uses `--schedule`, whereas `sabre_bench_topology.exe` uses `--pipeline`.
+
+Multi-node setup is not yet validated. A shared filesystem may allow one compatible patched wheel/virtual environment and executable installation to be reused, but the interpreter, native dependencies, MPI runtime, paths and hardware compatibility must be verified on every node. The November 30 `validate_all.sh` results concern the existing Qiskit setup and tests, not an MPI multi-node validation. Do not assume one successful setup guarantees remote-node compatibility.
+
+## SABRE benchmark parser and reporting update
+
+The four missing CLI parser branches (`--iterations`, `--swap-trials`, `--random-trials`, `--seed-step`) were restored on December 2. Source inspection confirmed forwarding through `run_sabre_layout()` into `QkSabreLayoutOptions`. A subsequent execution on Boeblingen reported the requested configuration `iterations=10 swap_trials=1 random_trials=10`. Older experiments using the ignored options require review. The current summary selects best runs by depth, gate count and makespan (when available); routing SWAP counts are retained in individual records and CSV. See [SABRE_BENCHMARK.md](SABRE_BENCHMARK.md) for the updated criteria and verification details.

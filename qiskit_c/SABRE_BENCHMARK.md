@@ -84,13 +84,13 @@ Washington (127 qubits) and Montreal (27 qubits) completed full-pipeline tests. 
     --topology melbourne --optimization-level 3 --pipeline --seed 42
 ```
 
-The summary reports the mean and sample standard deviation for SABRE time, pipeline time (when enabled), SWAP count, gate count, depth and makespan (when available). The best-solutions table contains:
+The summary reports the mean and sample standard deviation for SABRE time, pipeline time (when enabled), gate count, depth and makespan (when available). SWAP count is retained in individual run records and the CSV, but is no longer displayed in the two summary tables. The best-solutions table contains:
 
-- **Best by depth:** lowest depth, then SWAP count, then SABRE time.
-- **Best by SWAPs:** lowest SWAP count, then depth, then SABRE time.
+- **Best by depth:** lowest depth, then gate count, then SABRE time.
+- **Best by gates:** lowest gate count, then depth, then SABRE time.
 - **Best by makespan:** lowest positive estimated makespan, when available.
 
-Every column describes one complete run. Gate count is reported for that run, not independently minimized. Gate count after translation/optimization is not necessarily a fixed function of pre-translation SWAP count. The CSV schema is unchanged.
+Every column describes one complete run. Each column reports all metrics of the run selected by its named criterion, not separate minima for every metric. Gate count after translation/optimization is not necessarily a fixed function of pre-translation SWAP count. The CSV schema is unchanged.
 
 ### Parser correction (December 2, 2026)
 
@@ -102,4 +102,27 @@ The previous `parse_benchmark_args()` revision silently ignored `--iterations`, 
     --seed 42 --seed-step 3 --topology melbourne
 ```
 
-Expected configuration: `iterations=7 swap_trials=13 random_trials=17`, seeds 42 and 45. This is a proposed regression check, not a recorded successful run. Confirm the local `layout_utils.hpp` forwarding to the C API as well.
+Expected configuration: `iterations=7 swap_trials=13 random_trials=17`, seeds 42 and 45. This is a proposed regression check, not a recorded successful run. The current `layout_utils.hpp` was subsequently inspected and confirmed to assign all four SABRE options (`seed`, `max_iterations`, `num_swap_trials`, `num_random_trials`) before invoking the C API. The specific two-run regression command above was not reported executed.
+
+### Reported parser validation (December 2, 2026)
+
+```bash
+./sabre_bench_topology.exe ../NEW_Bechmark/square_root_7.qasm \
+    --runs 10 --topology boeblingen --optimization-level 2 --pipeline \
+    --swap-trials 1 --iterations 10 --random-trials 10
+```
+
+The execution printed:
+
+```text
+Runs: 10
+SABRE: iterations=10 swap_trials=1 random_trials=10
+Pipeline? 1
+Optimization level: 2
+Scheduling: asap
+Topology: boeblingen
+```
+
+The current C++ call chain and the printed non-default configuration were checked. Explicit `--seed 1` and omitted `--seed` were also checked; the latter generated a random base seed. A separate non-default `--seed-step` runtime regression remains to be recorded. The current parser computes the per-run seed as `opt.seed + i * opt.seed_step` and checks for overflow.
+
+The benchmark summary formatting was revised subsequently to show `Best by depth`, `Best by gates`, and (if scheduled) `Best by makespan`. The final gates-only formatting revision was supplied as code; a separate compilation/run of that exact final revision was not reported here. The standalone benchmark is not the MPI GRASP driver.

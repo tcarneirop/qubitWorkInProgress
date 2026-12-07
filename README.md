@@ -143,4 +143,50 @@ Installation, validation, and usage are documented in [`qiskit_c/README.md`](./q
 
 ## GRASP integration
 
-The [GRASP driver](GRASP_to_translate/translation/README.md) combines custom SABRE construction/local search with optional Qiskit makespan evaluation. The standalone Qiskit SABRE benchmark reports best runs by depth, SWAP count and makespan, including gate count for each selected run. See the [benchmark documentation](qiskit_c/SABRE_BENCHMARK.md).
+The [GRASP driver](GRASP_to_translate/translation/README.md) combines custom SABRE construction/local search with optional Qiskit makespan evaluation. The standalone Qiskit SABRE benchmark reports best runs by depth, gate count and makespan (when available). Routing SWAP counts remain in the individual run records and CSV. See the [benchmark documentation](qiskit_c/SABRE_BENCHMARK.md).
+
+### Hybrid MPI + OpenMP + Qiskit execution
+
+The GRASP driver supports multiple MPI processes on a single machine. Each rank independently runs its GRASP iterations with OpenMP, then evaluates the selected mapping of each iteration through its own Python-backed Qiskit context when `--schedule` is enabled. Rayon controls the internal Qiskit thread pool. Only the main thread performs MPI communication (`MPI_THREAD_FUNNELED`).
+
+From `GRASP_to_translate/translation`, with the patched Qiskit virtual environment active and MPI installed, build using the GRASP Makefile (`mpicxx`):
+
+```bash
+source ../../qiskit_c/.venv_test/bin/activate
+make clean
+make
+```
+
+Example (reported single-machine execution):
+
+```bash
+RAYON_NUM_THREADS=8 mpirun -np 2 --bind-to none ./grasp_exe \
+    -c ../../NEW_Bechmark/sym9_146.qasm \
+    -i 1000 -t boeblingen -a 0.6 -w 8 \
+    --optimization-level 2 --num-trials 20 --custom-num-trials 1 \
+    --schedule --scheduling asap
+```
+
+`-i` currently specifies iterations **per MPI rank**: this command executes 2,000 iterations in total. `-w` specifies requested OpenMP workers per rank, while `RAYON_NUM_THREADS` controls the Qiskit pool per process. `--num-trials` controls Qiskit SABRE Routing trials and `--custom-num-trials` controls custom SABRE trials. The GRASP driver uses `--schedule` to enable the complete Qiskit evaluation, not the standalone benchmark's `--pipeline` flag. The default GRASP objective is depth; `--swaps` selects gate count in the custom implementation. When scheduling is enabled, the final winner is selected by estimated makespan regardless of the construction/local-search objective.
+
+Each rank reports its local solution and elapsed time. Rank 0 reports the global winner, its mapping and metrics, and the maximum local execution time. The selection uses `MPI_MINLOC` (with a second reduction for the structural tie-breaker when scheduling is disabled) and broadcasts the winning mapping and metrics. The measured region starts after an MPI barrier and ends after the local GRASP and its Qiskit callbacks, before the final solution reduction and report. Thus the reported global time is not the complete `mpirun` wall time.
+
+The tested Open MPI 4.1.6 default binding restricted each rank to one physical core (two logical CPUs) with two ranks. `--bind-to none` allowed both ranks to access all 16 logical CPUs. This is a useful exploratory configuration, not exclusive core allocation. Control CPU affinity and thread counts explicitly for formal performance experiments.
+
+### Preliminary single-machine performance
+
+For the command above and its one-rank counterpart, with 1,000 iterations, eight OpenMP workers and eight Rayon threads per rank:
+
+| MPI ranks | Total iterations | Maximum local time (s) | Aggregate iterations/s |
+| ---: | ---: | ---: | ---: |
+| 1 | 1,000 | 23.5391 | 42.48 |
+| 2 | 2,000 | 26.9324 | 74.26 |
+
+The observed time ratio is 87.4% (`T1/T2`), and aggregate throughput increases by about 1.75x. These are exploratory weak-scaling-style measurements on the same machine, not a controlled weak-scaling study with proportionally increasing physical resources. Independent seeds, resource contention, and affinity must be controlled before drawing formal scaling conclusions.
+
+### Current priorities
+
+- Synchronize GRASP and SABRE base seeds across ranks and assign distinct, reproducible global iteration IDs. Fixed seeds have reproduced the same solution in separate ranks, but unique iteration streams across ranks remain to be implemented/verified.
+- Retain `-i` as iterations per rank for now; automatic global iteration distribution is deferred.
+- Add alternative local-search strategies and alternative custom SABRE implementations after the MPI foundation is complete.
+- Validate multi-node execution, environment deployment, CPU placement and controlled performance experiments. Multi-node execution has not yet been validated.

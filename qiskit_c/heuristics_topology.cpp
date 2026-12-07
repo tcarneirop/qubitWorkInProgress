@@ -28,11 +28,8 @@
 #include "topology_utils.hpp"
 #include "scheduling_utils.hpp"
 #include "heuristic_parameters.hpp"
-
-// ./heuristics_topology.exe ../NEW_Bechmark/sym9_148.qasm 2 5 2 1 1 1 boeblingen
-// ./heuristics_topology.exe ../NEW_Bechmark/sym9_148.qasm 2 10 0 0 0 0 boeblingen
-
-
+//$ ./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 3 1 2 1 1 1 boeblingen asap 1
+//last one -- recursivity 
 
 struct PythonGuard {
     ~PythonGuard() { Py_Finalize(); }

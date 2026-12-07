@@ -23,7 +23,7 @@
 #include "../../qiskit_c/heuristic_parameters.hpp"
 
 
-//
+// RAYON_NUM_THREADS=8 mpirun -np 2  --bind-to none ./grasp_exe -c ../../NEW_Bechmark/sym9_146.qasm  -i 1000 -t boeblingen -a 0.6 -w 8 --optimization-level 2 --num-trials 20 --custom-num-trials 1 --schedule --scheduling asap
 //RAYON_NUM_THREADS=8 ./grasp_exe -c ../../NEW_Bechmark/sym9_148.qasm  -i 50 -t boeblingen -a 0.6 -w 4 --optimization-level 2 --num-trials 20 --custom-num-trials 5 --schedule --scheduling asap --swap
 
 
