@@ -31,6 +31,8 @@
 //$ ./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 3 1 2 1 1 1 boeblingen asap 1
 //last one -- recursivity 
 
+//./heuristics_topology.exe ../NEW_Bechmark/sym9_146.qasm 3 1 2 1 1 1 boeblingen asap 1 128 42, 128 é a mapping seed, 42  SABRE seed.
+
 struct PythonGuard {
     ~PythonGuard() { Py_Finalize(); }
 };
