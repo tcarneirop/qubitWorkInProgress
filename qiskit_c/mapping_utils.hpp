@@ -51,23 +51,26 @@ size_t count_swaps(const QkCircuit* circuit) {
  * Tie-breaking criterion: minimize circuit depth.
  */
 
-bool is_better(
-const MappingResult& candidate,
-const MappingResult& best,
-const bool schedule = false
+inline bool is_better(
+    const MappingResult& candidate,
+    const MappingResult& best,
+    const bool schedule = false,
+    const bool minimize_swaps = false
 ) {
-    if (schedule) {
-        if (candidate.makespan_seconds == best.makespan_seconds)
-            return candidate.swaps < best.swaps;
-        return candidate.makespan_seconds < best.makespan_seconds;
-    }
+    if (schedule)
+        return (candidate.makespan_seconds < best.makespan_seconds) |
+               ((candidate.makespan_seconds == best.makespan_seconds) &
+                (candidate.swaps < best.swaps));
 
-    if (candidate.depth == best.depth)
-        return candidate.swaps < best.swaps;
+    if (minimize_swaps)
+        return (candidate.swaps < best.swaps) |
+               ((candidate.swaps == best.swaps) &
+                (candidate.depth < best.depth));
 
-    return candidate.depth < best.depth;
+    return (candidate.depth < best.depth) |
+           ((candidate.depth == best.depth) &
+            (candidate.swaps < best.swaps));
 }
-
 
 
 inline QkDag* apply_mapping(

@@ -54,7 +54,8 @@ inline bool two_opt(
     #endif
     const char* scheduling = "asap",
     bool recursive = false,
-    std::mt19937_64* shared_rng = nullptr
+    std::mt19937_64* shared_rng = nullptr,
+    bool minimize_swaps = false
 
 ) {
     //const uint32_t num_physical = initial_mapping.size();
@@ -126,7 +127,7 @@ inline bool two_opt(
             /*
              * Retain the best candidate found so far.
              */
-            if (is_better(result, best_result, schedule)) {
+            if (is_better(result, best_result, schedule,minimize_swaps)) {
                 best_mapping = candidate;
                 best_result = result;
 
@@ -139,7 +140,7 @@ inline bool two_opt(
                         evaluations, total_routing_time,
                         sabre_seed, num_trials, optimization_level,
                         translate, optimize, schedule,
-                        py_target, scheduling, recursive, &rng))
+                        py_target, scheduling, recursive, &rng, minimize_swaps))
                     {
                         return false;
                     }
