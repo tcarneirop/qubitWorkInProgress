@@ -416,6 +416,7 @@ GRASPiteration(
     const double local_time =
         std::chrono::duration<double>(end - start).count();
 
+#ifdef DEBUG
    std::cout << "Build: depth=" << depth1
           << " gates=" << nbgate1
           << " time=" << build_time << " s\n"
@@ -423,6 +424,7 @@ GRASPiteration(
           << " gates=" << nbgate
           << " time=" << local_time << " s"
           << " after " << k << " improvements\n";
+#endif
 
     return {mapping, depth2, nbgate};
 }
@@ -450,6 +452,7 @@ GRASP(
     uint32_t grasp_seed = std::random_device{}(),
     bool minimize_swaps = false,
     LocalSearchType local_search = LocalSearchType::Matrix,
+    bool recursive = false,
     int rank = 0
 )
 {
@@ -506,7 +509,8 @@ GRASP(
                     rng,
                     progress,
                     minimize_swaps,
-                    local_search
+                    local_search,
+                    recursive
                 );
 
 

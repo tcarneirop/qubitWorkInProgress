@@ -13,7 +13,11 @@
 #include <chrono>
 #include <array>
 #include "../../qiskit_c/qasm_parser.hpp"
-
+enum class LocalSearchType {
+    Matrix,
+    TwoChange,
+    ThreeChange
+};
 
 using DistanceMatrix = std::vector<std::vector<double>>;
 
@@ -280,8 +284,6 @@ GRASP2change(
                 change = true;
                 if (recursive) {
 
-                    std::cout<<"\nRecursive "<<'\n';
-                    
                     auto [rec_neighbor, rec_cost, rec_nbgate, rec_change] =
                         GRASP2change(
                             circuit,
@@ -358,6 +360,26 @@ GRASP3change(
                         best_nbgate = candidate_nbgate;
                         best_neighbor = neighbor;
                         change = true;
+                        if (recursive) {
+                            auto [rec_neighbor, rec_cost, rec_nbgate, rec_change] =
+                                GRASP3change(
+                                    circuit,
+                                    best_neighbor,
+                                    best_cost,
+                                    best_nbgate,
+                                    Dist,
+                                    cost_func,
+                                    minimize_swaps,
+                                    recursive
+                                );
+
+                            if (rec_change) {
+                                best_neighbor = std::move(rec_neighbor);
+                                best_cost = rec_cost;
+                                best_nbgate = rec_nbgate;
+                            }
+                        }
+
                     }
 
                 } while (std::next_permutation(
