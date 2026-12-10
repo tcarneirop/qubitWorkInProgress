@@ -11,7 +11,7 @@
 #include <vector>
 #include <iostream>
 #include "routing_utils.hpp"
-
+#include "circuit_metrics.hpp"
 
 /*
  * Print a complete physical-qubit mapping.

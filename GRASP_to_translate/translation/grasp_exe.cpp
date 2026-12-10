@@ -21,74 +21,12 @@
 #include "../../qiskit_c/circuit_metrics.hpp"
 #include "../../qiskit_c/mapping_utils.hpp"
 #include "../../qiskit_c/heuristic_parameters.hpp"
-
+#include "grasp_options.hpp"
 
 // RAYON_NUM_THREADS=8 mpirun -np 2  --bind-to none ./grasp_exe -c ../../NEW_Bechmark/sym9_146.qasm  -i 1000 -t boeblingen -a 0.6 -w 8 --optimization-level 2 --num-trials 20 --custom-num-trials 1 --schedule --scheduling asap
 //RAYON_NUM_THREADS=8 ./grasp_exe -c ../../NEW_Bechmark/sym9_148.qasm  -i 50 -t boeblingen -a 0.6 -w 4 --optimization-level 2 --num-trials 20 --custom-num-trials 5 --schedule --scheduling asap --swap
 
 
-MappingResult evaluate_grasp_iteration(
-    int iteration,
-    const std::vector<int>& mapping,
-    const QkDag* logical_dag,
-    const QkTarget* target,
-    PyObject* py_target,
-    uint32_t num_logical,
-    const HeuristicParameters& params
-) {
-    const uint32_t num_physical = qk_target_num_qubits(target);
-
-    // Complete the physical mapping
-    std::vector<uint32_t> qiskit_mapping(
-        mapping.begin(), mapping.end()
-    );
-
-    std::vector<bool> used(num_physical, false);
-
-    for (uint32_t q : qiskit_mapping)
-        used[q] = true;
-
-    for (uint32_t q = 0; q < num_physical; ++q) {
-        if (!used[q])
-            qiskit_mapping.push_back(q);
-    }
-
-    // Evaluate the mapping using Qiskit
-    MappingResult result;
-
-    if (!evaluate_mapping(
-            logical_dag, target, qiskit_mapping,
-            num_logical, result,
-            params.sabre_seed, params.num_trials,
-            params.optimization_level,
-            params.translate, params.optimize,
-            params.schedule, py_target,
-            params.scheduling.c_str()
-        )) {
-        throw std::runtime_error("Mapping evaluation failed");
-    }
-
-    #ifdef VERBOSE
-    // Report iteration results
-    std::cout << "\n=== GRASP Iteration " << iteration + 1
-              << " - Qiskit Results ===\n";
-
-    std::cout << "Mapping: ";
-
-    for (int q : mapping)
-        std::cout << q << ' ';
-
-    std::cout << "\nDepth: " << result.depth
-              << "\nGates: " << result.gates
-              << "\nSWAPs: " << result.swaps
-              << "\nRouting time: " << result.time << " s\n";
-
-    if (params.schedule)
-        std::cout << "Makespan: "
-                  << result.makespan_seconds << " s\n";
-    #endif
-    return result;
-}
 
 int main(int argc, char* argv[])
 {
@@ -111,6 +49,7 @@ int main(int argc, char* argv[])
     HeuristicParameters params;
     bool minimize_swaps = false;
     int custom_num_trials = 1;
+    LocalSearchType local_search = LocalSearchType::Matrix;
 
     // Help and usage
     if (argc < 2 ||
@@ -120,16 +59,29 @@ int main(int argc, char* argv[])
         std::cout
             << "Usage: " << argv[0] << " [options]\n\n"
             << "Options:\n"
-            << "  -c, --circuit <file.qasm>  Full path to QASM file\n"
-            << "  -t, --topology           Topology (default: melbourne)\n"
-            << "  -i, --iteration <n>      GRASP iterations (default: 1)\n"
-            << "  -a, --alpha <value>      GRASP alpha [0,1] (default: 0)\n"
-            << "  -w, --workers <n>        OpenMP workers (default: 1)\n"
-            << "  -h, --help               Show this help message\n";
+            << "  -c, --circuit <file.qasm>       Path to QASM file (required)\n"
+            << "  -t, --topology <name>           Topology (default: melbourne)\n"
+            << "  -i, --iteration <n>             GRASP iterations (default: 1)\n"
+            << "  -a, --alpha <value>             GRASP alpha [0,1] (default: 0)\n"
+            << "  -w, --workers <n>               OpenMP workers (default: 1)\n"
+            << "  --local-search {matrix,2,3}     Local search (default: matrix)\n"
+            << "  --grasp-seed <n>                GRASP random seed\n"
+            << "  --sabre-seed <n>                SABRE random seed\n"
+            << "  --num-trials <n>                Qiskit SABRE trials\n"
+            << "  --custom-num-trials <n>         Custom SABRE trials (default: 1)\n"
+            << "  --depth                        Minimize circuit depth (default)\n"
+            << "  --swaps                        Minimize gate count\n"
+            << "  --optimization-level <0-3>     Qiskit optimization level\n"
+            << "  --translate                    Enable translation\n"
+            << "  --optimize                     Enable optimization\n"
+            << "  --schedule                     Enable full Qiskit pipeline\n"
+            << "  --scheduling {asap,alap}        Scheduling method\n"
+            << "  --recursive                    Enable recursive 2-change and 3-change\n"
+            << "  -h, --help                     Show this help message\n";
+
 
         return argc < 2 ? 1 : 0;
     }
-
     // Parse command-line arguments
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -223,6 +175,24 @@ int main(int argc, char* argv[])
             if (custom_num_trials < 1)
                 throw std::runtime_error("Invalid custom-num-trials");
         }
+        else if (arg == "--local-search") {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing local-search");
+
+            const std::string value = argv[++i];
+
+            if (value == "matrix")
+                local_search = LocalSearchType::Matrix;
+            else if (value == "2")
+                local_search = LocalSearchType::TwoChange;
+            else if (value == "3")
+                local_search = LocalSearchType::ThreeChange;
+            else
+                throw std::runtime_error("Invalid local-search");
+        }
+        else if (arg == "--recursive") {
+            params.recursive = true;
+        }
         else {
             throw std::runtime_error("Unknown argument: " + arg);
         }
@@ -281,6 +251,25 @@ int main(int argc, char* argv[])
     std::cout << "SABRE Trials -- CUSTOM): "  << custom_num_trials<< '\n';
     std::cout << "SABRE seed: " << params.sabre_seed << '\n';
     std::cout << "GRASP seed: " << grasp_seed << '\n';
+    std::cout << "Local search: ";
+
+    switch (local_search) {
+        case LocalSearchType::Matrix:
+            std::cout << "Matrix";
+            break;
+
+        case LocalSearchType::TwoChange:
+            std::cout << "2-change";
+            break;
+
+        case LocalSearchType::ThreeChange:
+            std::cout << "3-change";
+            break;
+    }
+    std::cout<< "Recursive? " <<     params.recursive << '\n';
+
+    std::cout << "\n\n\n";
+
 
     FinalCostFunction final_fitness =
         [&Dist, &custom_num_trials, &params](
@@ -366,7 +355,8 @@ int main(int argc, char* argv[])
         workers,
         callback,
         grasp_seed,
-        minimize_swaps
+        minimize_swaps,
+        local_search
     );
 
     

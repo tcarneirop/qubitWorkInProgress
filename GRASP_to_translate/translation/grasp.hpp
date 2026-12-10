@@ -22,45 +22,74 @@
 #include "grasp_graph.hpp"
 #include "routing_core.hpp"
 
-using DistanceMatrix = std::vector<std::vector<double>>;
+#include "grasp_local_search.hpp"
+#include "../../qiskit_c/mapping_utils.hpp"
+#include "../../qiskit_c/heuristic_parameters.hpp"
+#include "grasp_options.hpp"
 
 
-//let's pass a function as an argument
-using CostFunction = std::function<double(
-    const ParsedCircuit&,
-    const std::vector<int>&,
-    const DistanceMatrix&
-)>;
-
-using LocalCostFunction = std::function<std::pair<int, int>(
-    const ParsedCircuit&,
-    const std::vector<int>&,
-    const DistanceMatrix&
-)>;
-
-inline bool is_grasp_better(
-    int depth_a, int gates_a,
-    int depth_b, int gates_b,
-    bool minimize_swaps
+MappingResult evaluate_grasp_iteration(
+    int iteration,
+    const std::vector<int>& mapping,
+    const QkDag* logical_dag,
+    const QkTarget* target,
+    PyObject* py_target,
+    uint32_t num_logical,
+    const HeuristicParameters& params
 ) {
-    if (minimize_swaps)
-        return (gates_a < gates_b) | 
-            ((gates_a == gates_b) & (depth_a < depth_b));
+    const uint32_t num_physical = qk_target_num_qubits(target);
 
-    return (depth_a < depth_b) |
-           ((depth_a == depth_b) & (gates_a < gates_b));
+    // Complete the physical mapping
+    std::vector<uint32_t> qiskit_mapping(
+        mapping.begin(), mapping.end()
+    );
+
+    std::vector<bool> used(num_physical, false);
+
+    for (uint32_t q : qiskit_mapping)
+        used[q] = true;
+
+    for (uint32_t q = 0; q < num_physical; ++q) {
+        if (!used[q])
+            qiskit_mapping.push_back(q);
+    }
+
+    // Evaluate the mapping using Qiskit
+    MappingResult result;
+
+    if (!evaluate_mapping(
+            logical_dag, target, qiskit_mapping,
+            num_logical, result,
+            params.sabre_seed, params.num_trials,
+            params.optimization_level,
+            params.translate, params.optimize,
+            params.schedule, py_target,
+            params.scheduling.c_str()
+        )) {
+        throw std::runtime_error("Mapping evaluation failed");
+    }
+
+    #ifdef VERBOSE
+    // Report iteration results
+    std::cout << "\n=== GRASP Iteration " << iteration + 1
+              << " - Qiskit Results ===\n";
+
+    std::cout << "Mapping: ";
+
+    for (int q : mapping)
+        std::cout << q << ' ';
+
+    std::cout << "\nDepth: " << result.depth
+              << "\nGates: " << result.gates
+              << "\nSWAPs: " << result.swaps
+              << "\nRouting time: " << result.time << " s\n";
+
+    if (params.schedule)
+        std::cout << "Makespan: "
+                  << result.makespan_seconds << " s\n";
+    #endif
+    return result;
 }
-
-using FinalCostFunction = std::function<int(
-    const ParsedCircuit&,
-    const std::vector<int>&
-)>;
-
-using IterationCallback = std::function<void(
-    int,
-    const std::vector<int>&
-)>;
-
 
 inline std::pair<int, int> fitness_cpp_swap(
     const ParsedCircuit& circuit,
@@ -303,117 +332,6 @@ std::vector<int> GRASPbuild(
 }
 
 
-/*
-/ greedy-smart-k-changes
-/ adapted to the problem 
-*/
-std::tuple<std::vector<int>, int, int, bool>
-GRASPlocal_search(
-    const ParsedCircuit& circuit,
-    const std::vector<int>& mapping,
-    int cost,
-    int nbgate,
-    const DistanceMatrix& Dist,
-    const LocalCostFunction& cost_func,
-    bool minimize_swaps = false
-)
-{
-
-    std::vector<int> best_neighbor = mapping;
-    int best_cost = cost;
-    int best_nbgate = nbgate;
-    bool change = false;
-
-    // Build the interaction frequency matrix
-    const int n = static_cast<int>(mapping.size());
-    std::vector<int> frequency_matrix(n * n, 0);
-
-    for (int g = 0; g < circuit.num_gates; ++g) {
-        const int i = circuit.gates_flat[2 * g];
-        const int j = circuit.gates_flat[2 * g + 1];
-
-        if (j == -1)
-            continue;
-
-        ++frequency_matrix[i * n + j];
-        ++frequency_matrix[j * n + i];
-    }
-
-    // Order pairs by decreasing interaction frequency
-    std::vector<int> pair_order;
-
-    for (int i = 0; i < n * n; ++i)
-        pair_order.push_back(i);
-
-    std::sort(pair_order.begin(), pair_order.end(),
-        [&](int a, int b) {
-            return frequency_matrix[a] < frequency_matrix[b];
-        });
-
-    std::reverse(pair_order.begin(), pair_order.end());
-
-    // Explore the neighborhood
-    for (int index : pair_order) {
-
-        if (frequency_matrix[index] == 0)
-            continue;
-
-        const int l0 = index / n;
-        const int l1 = index % n;
-
-        if (l0 == l1)
-            continue;
-
-        const int q0 = mapping[l0];
-
-        // Physical neighbors of q0
-        for (int s = 0; s < static_cast<int>(Dist.size()); ++s) {
-
-            if (Dist[q0][s] != 1)
-                continue;
-
-            if (mapping[l1] == s)
-                continue;
-
-            std::vector<int> neighbor = mapping;
-
-            auto it = std::find(
-                mapping.begin(), mapping.end(), s
-            );
-
-            if (it != mapping.end()) {
-                const size_t pos =
-                    std::distance(mapping.begin(), it);
-
-                neighbor[pos] = mapping[l1];
-            }
-
-            neighbor[l1] = s;
-
-            auto [candidate_cost, candidate_nbgate] =
-                cost_func(circuit, neighbor, Dist);
-
-         if (is_grasp_better( candidate_cost, candidate_nbgate, best_cost, best_nbgate,minimize_swaps)) {
-                best_cost = candidate_cost;
-                best_nbgate = candidate_nbgate;
-                best_neighbor = neighbor;
-                change = true;
-            }
-        }
-
-        // Stop after the first pair that produces an improvement
-        if (change)
-            break;
-    }
-
-    return {
-        best_neighbor,
-        best_cost,
-        best_nbgate,
-        change
-    };
-}
-
 
 std::tuple<std::vector<int>, int, int>
 GRASPiteration(
@@ -425,7 +343,11 @@ GRASPiteration(
     double alpha,
     int task_id,
     std::mt19937& rng,
-    bool minimize_swaps = false)
+    GraspProgress& progress,
+    bool minimize_swaps = false,
+    LocalSearchType local_search = LocalSearchType::Matrix,
+    bool recursive = false
+)
 {
     using Clock = std::chrono::steady_clock;
 
@@ -440,8 +362,8 @@ GRASPiteration(
     auto end1 = Clock::now();
 
     // Local search
-    auto [depth, nbgate] =
-        local_cost_func(circuit, mapping, Dist);
+    auto [depth, nbgate] = local_cost_func(circuit, mapping, Dist);
+    report_improvement(progress, depth, nbgate, minimize_swaps);
 
     int depth1 = fitnessOG(circuit, mapping);
     const int nbgate1 = nbgate;
@@ -451,23 +373,38 @@ GRASPiteration(
 
     auto start = Clock::now();
 
-
-    //@LOCAL SEARCH IS HERE
-    //@Matrix
     while (change && k < 100) {
+
         ++k;
 
-        std::tie(mapping, depth, nbgate, change) =
-            GRASPlocal_search(
-                circuit,
-                mapping,
-                depth,
-                nbgate,
-                Dist,
-                local_cost_func,
-                minimize_swaps
-            );
+        switch (local_search) {
+            case LocalSearchType::Matrix:
+                std::tie(mapping, depth, nbgate, change) =
+                    GRASPlocal_search(
+                        circuit, mapping, depth, nbgate,
+                        Dist, local_cost_func, minimize_swaps);
+                break;
+
+            case LocalSearchType::TwoChange:
+                std::tie(mapping, depth, nbgate, change) =
+                    GRASP2change(
+                        circuit, mapping, depth, nbgate,
+                        Dist, local_cost_func, minimize_swaps,recursive);
+                break;
+
+            case LocalSearchType::ThreeChange:
+                std::tie(mapping, depth, nbgate, change) =
+                    GRASP3change(
+                        circuit, mapping, depth, nbgate,
+                        Dist, local_cost_func, minimize_swaps,recursive);
+                break;
+        }
+
+        if (change)
+            report_improvement(
+                progress, depth, nbgate, minimize_swaps);
     }
+
 
     auto end = Clock::now();
 
@@ -511,7 +448,9 @@ GRASP(
     int workers = 1,
     const IterationCallback& callback = {},
     uint32_t grasp_seed = std::random_device{}(),
-    bool minimize_swaps = false
+    bool minimize_swaps = false,
+    LocalSearchType local_search = LocalSearchType::Matrix,
+    int rank = 0
 )
 {
    
@@ -538,6 +477,11 @@ GRASP(
     std::vector<int> best_mapping;
     int best_depth = std::numeric_limits<int>::max();
     int best_nbgate = std::numeric_limits<int>::max();
+    
+    GraspProgress progress;
+    progress.rank = rank;
+    progress.start = std::chrono::steady_clock::now();
+
 
     //saving the mappings
     std::vector<std::vector<int>> iteration_mappings(num_iteration);
@@ -552,16 +496,19 @@ GRASP(
             std::mt19937 rng(grasp_seed + task_id);
 
             auto [mapping, depth, nbgate] = GRASPiteration(
-                circuit,
-                Dist,
-                cost_func,
-                local_cost_func,
-                fitnessOG,
-                alpha,
-                task_id,
-                rng,
-                minimize_swaps
-            );
+                    circuit,
+                    Dist,
+                    cost_func,
+                    local_cost_func,
+                    fitnessOG,
+                    alpha,
+                    task_id,
+                    rng,
+                    progress,
+                    minimize_swaps,
+                    local_search
+                );
+
 
             if (callback) iteration_mappings[task_id] = mapping;
 
